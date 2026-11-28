@@ -21,6 +21,7 @@ PASSWORD = "test-only-generated-for-an-isolated-db"
 SECRET = "d" * 64
 WRONG = "sdfghjkl-incorrect-fixture"
 CURRENT_SCHEMA = len(ops.db.migrations())
+POSTGRES_VERSION = "16.14-bookworm@sha256:64154d0babcb1741988719e703419af0382b19953706149f9872fbd0f438efa8"
 
 
 def free_ports(count):
@@ -47,7 +48,7 @@ def fixture(root, project, ports):
         RIMWORLD_API_DB_PASSWORD=SECRET, RIMWORLD_API_TOKEN=SECRET,
         RIMWORLD_HOST_BIND="127.0.0.1", RIMWORLD_HOST_PORT=ports[0],
         RIMWORLD_WEB_BIND="127.0.0.1", RIMWORLD_WEB_PORT=ports[1],
-        POSTGRES_VERSION="16.14-bookworm@sha256:64154d0babcb1741988719e703419af0382b19953706149f9872fbd0f438efa8",
+        POSTGRES_VERSION=POSTGRES_VERSION,
     ))
     env(root / "postgres.env", dict(POSTGRES_USER="app_user", POSTGRES_DB="app_db",
         POSTGRES_PASSWORD=PASSWORD, RIMWORLD_WEB_DB_PASSWORD=PASSWORD, RIMWORLD_ADMIN_PASSWORD=PASSWORD))
@@ -120,6 +121,19 @@ def cleanup(projects):
                 subprocess.run(["docker", *removal, *ids], check=True)
 
 
+def reclaim_fixture_files(directory):
+    # The game owns its private archives/logs. Restore the test runner's ownership
+    # only after fixture containers are removed, so TemporaryDirectory can clean up.
+    if os.name != "posix" or os.geteuid() == 0:
+        return
+    directory = directory.resolve()
+    if directory.parent != Path(tempfile.gettempdir()).resolve() or not directory.name.startswith("rwt-ci-"):
+        raise ValueError("Not an integration fixture directory")
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "0:0",
+                    "-v", f"{directory}:/fixture", "--entrypoint", "chown", "postgres:" + POSTGRES_VERSION,
+                    "-R", f"{os.getuid()}:{os.getgid()}", "/fixture"], check=True)
+
+
 def variant(stack, service, label, dockerfile_suffix=""):
     source = stack.state()["active"][service]["ref"]
     new_tag = f"{stack.project}-{service}-{label}"
@@ -184,9 +198,12 @@ def reset_acceptance(stack, base):
     assert overview["mods"] == []
     assert overview["players"] == 0
     assert not user.exists() and not marker.exists()
-    archived = stack.game / ".factory-resets" / reset_id
-    assert (archived / "Assets/Saves/reset-fixture.json").read_bytes() == b"old-player-save"
-    assert json.loads((archived / "Configs/ModConfig.json").read_text())["ModConfigs"][0]["ModID"] == "reset.fixture"
+    archived = f"/Data/.factory-resets/{reset_id}"
+    # Read as the game owner, retaining the archive's production 0700 permissions.
+    saved = stack.compose("exec", "-T", "rimworld", "cat", archived + "/Assets/Saves/reset-fixture.json", capture=True).stdout
+    assert saved == b"old-player-save"
+    old_mods = stack.compose("exec", "-T", "rimworld", "cat", archived + "/Configs/ModConfig.json", capture=True).stdout
+    assert json.loads(old_mods)["ModConfigs"][0]["ModID"] == "reset.fixture"
     assert stack.sql("SELECT count(*) FROM player_data;") == "0"
     assert stack.sql("SELECT count(*) FROM user_profile;") == account_count
     assert stack.sql("SELECT world_reset_id::text FROM world_config;").replace("-", "") == reset_id
@@ -195,7 +212,8 @@ def reset_acceptance(stack, base):
         assert json.loads((stack.game / f"Configs/Actions/{name}.json").read_text())["IsEnabled"] is False
     assert json.loads((stack.game / "Configs/Actions/Road.json").read_text())["IsEnabled"] is True
     # Another normal restart must not purge the new generation again.
-    (stack.game / "Assets/Users/new-generation-marker.json").write_text('{"Username":"new-generation-marker"}')
+    stack.compose("exec", "-T", "rimworld", "python3", "-c",
+                  "from pathlib import Path; Path('/Data/Assets/Users/new-generation-marker.json').write_text('{\"Username\":\"new-generation-marker\"}')")
     stack.sql("INSERT INTO player_data (username) VALUES ('new-generation-marker');")
     http(base, "/api/game/restart", 202, method="POST", payload={"confirm": "restart"}, cookie=cookie)
     deadline = time.monotonic() + 120
@@ -313,3 +331,4 @@ if __name__ == "__main__":
             test_live(Path(temporary).resolve(), *names, free_ports(5))
         finally:
             cleanup(names)
+            reclaim_fixture_files(Path(temporary))

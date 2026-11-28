@@ -1,16 +1,50 @@
 # RimWorld Together on VPS
 
-ติดตั้ง **RimWorld Together Dedicated Server** บน Ubuntu Server 22.04 ด้วย Docker Compose มีแดชบอร์ดสำหรับดูสถานะ กราฟ ผู้เล่น และตั้งค่าเกม
+เซิร์ฟเวอร์ **RimWorld Together สำหรับ RimWorld 1.6** พร้อม Dashboard สำหรับดูผู้เล่น สถิติย้อนหลัง จัดการเซฟ และตั้งค่าเกม ติดตั้งบน Ubuntu ด้วย Docker Compose
 
-![หน้า Server overview แสดงสถานะเซิร์ฟเวอร์ ที่อยู่สำหรับเข้าเกม และข้อมูลโลก](docs/screenshots/server-overview.png)
+| ส่วนประกอบ | รุ่น / ค่าเริ่มต้น |
+| --- | --- |
+| RimWorld | 1.6 |
+| RimWorld Together | **26.10.15.1** พร้อมแพตช์นโยบายการเล่นของเซิร์ฟเวอร์ |
+| VPS | Ubuntu Server 22.04, Linux x86-64 |
+| Game | TCP `25555` |
+| Dashboard | `127.0.0.1:10005` เข้าผ่าน SSH tunnel หรือ reverse proxy |
+| Database | PostgreSQL 16 ภายใน Docker network |
 
-[ติดตั้งบน VPS](#ติดตั้งบน-vps) · [ให้ผู้เล่นเข้าเกม](#ให้ผู้เล่นเข้าเกม) · [เปิดแดชบอร์ด](#เปิดแดชบอร์ด) · [ดูภาพหน้าเว็บ](#ภาพหน้าเว็บ) · [สำรอง กู้คืน และอัปเดต](docs/operations.md)
+Together **26.10.15.1 เป็นรุ่นสุดท้ายสำหรับ RimWorld 1.6** รุ่นใหม่กว่านี้รองรับ 1.7 ให้ผู้เล่นใช้เกมและ Together client ที่ตรงกัน ดาวน์โหลดได้จาก [Official release](https://github.com/RimWorld-Together/Rimworld-Together/releases/tag/26.10.15.1)
+
+[เริ่มติดตั้ง](#ติดตั้งบน-vps) · [เข้าสู่ Dashboard](#เข้าสู่-dashboard) · [ความสามารถ](#ความสามารถ) · [ดูแลระบบ](#ดูแลและอัปเดต) · [คู่มือ Operations](docs/operations.md)
+
+## ความสามารถ
+
+### Homepage สำหรับผู้เล่นทุกคน
+
+- สถานะเซิร์ฟเวอร์ เวอร์ชัน IP/พอร์ต จำนวนผู้ลงทะเบียน เวลาเริ่มระบบและ heartbeat
+- กล่อง **Players** มีจำนวนและรายชื่อผู้เล่นทั้งหมด ออนไลน์ และออฟไลน์ เลือกกรองรายชื่อได้
+- แท็บ **Online history** ในกล่อง Players ดูกราฟย้อนหลัง 24 ชั่วโมง / 3 วัน / 7 วัน เส้นแบ่งรายชั่วโมงและตารางข้อมูลสำหรับอ่านค่าจริง ช่วงที่ไม่มีข้อมูลแสดงเป็นช่องว่าง
+- กล่อง **World and server settings** มีขนาดคงที่และเลื่อนภายในได้
+- **Game & DLC** แสดงก่อน **Server mods** พร้อมลิงก์ Steam Store; ม็อด Workshop มีปุ่มเปิด Steam และลิงก์หน้าทางการให้กด Subscribe
+- หน้าเข้าสู่ระบบรองรับ **Remember me for 30 days** และ password manager ของเบราว์เซอร์
+
+![Homepage แสดงรายชื่อและสถานะผู้เล่น โดยแยก Game & DLC ไว้ก่อน Server mods](docs/screenshots/homepage.png)
+
+### หน้าสำหรับ Administrator
+
+| หน้า | ใช้งาน |
+| --- | --- |
+| Server overview | สถานะ การตั้งค่า และม็อดที่เกมบันทึกไว้ |
+| Worker | สุขภาพบริการ RAM/uptime กราฟย้อนหลัง และ Server log |
+| Player accounts | บัญชีเว็บ ผู้เล่นในเกม เซฟย้อนหลัง ดาวน์โหลดเซฟ กู้คืนหรือลบผู้เล่นรายบุคคล |
+| Config server | รหัสเข้าเกม Factory Reset และการตั้งค่าแยกหมวด |
+| Server data | อ่านตารางข้อมูลเกมแบบแบ่งหน้า |
+
+ผู้ใช้ทั่วไปเห็นเฉพาะ Homepage การตรวจสิทธิ์ทำทั้งฝั่งเว็บและ API กราฟบน Homepage เปิดเฉพาะจำนวนผู้เล่นรวม ส่วนข้อมูลทรัพยากรเครื่องและ log อยู่ในหน้า Administrator
+
+Animation ใช้ลำดับ **กล่อง → component → ข้อความ** เล่นเมื่อเปิดหน้า ไม่เล่นซ้ำตอนดึงข้อมูลอัตโนมัติ และรองรับการตั้งค่าลดการเคลื่อนไหวของอุปกรณ์
 
 ## ติดตั้งบน VPS
 
-ใช้ **Ubuntu Server 22.04 x86‑64** พร้อมบัญชีที่ใช้ `sudo` ได้ แนะนำ RAM อย่างน้อย 4 GiB และพื้นที่เผื่อ backup เชื่อมต่ออินเทอร์เน็ตเพื่อดาวน์โหลด image และ dependencies รุ่นเกมที่ตรึงไว้คือ **RimWorld Together 26.10.15.1**
-
-รันคำสั่งต่อไปนี้ **บน VPS** หลังเข้า SSH
+แนะนำ RAM อย่างน้อย **4 GiB** และพื้นที่ว่างสำหรับเกม Docker images และ backup รันบน VPS หลังเข้า SSH:
 
 ```sh
 sudo apt-get update
@@ -20,87 +54,109 @@ cd Rimworld-Together-on-VPS
 sh deploy.sh
 ```
 
-สคริปต์ติดตั้ง Docker Engine และ Compose จากคลังทางการเมื่อยังขาด สร้างไฟล์ตั้งค่าและรหัสผ่านสุ่ม จากนั้น build, ตรวจ migration, เริ่มบริการ และพิมพ์ผลตรวจจากภายใน Docker หากมี release ที่เผยแพร่แล้ว ใช้ `sh deploy.sh --prepare` เพื่อข้ามการ build แล้ว [ติดตั้งจาก GHCR](docs/operations.md#ติดตั้งหรืออัปเดต)
+สคริปต์ติดตั้ง Docker Engine/Compose จากคลังทางการเมื่อยังขาด สร้างค่าตั้งและรหัสผ่านเริ่มต้น ตรวจ migration แล้วเริ่มบริการ หากต้องการเตรียมเครื่องโดยยังไม่ build ใช้ `sh deploy.sh --prepare`
 
-ในการติดตั้งครั้งแรก สคริปต์ใช้ HTTPS ตรวจ **public IPv4 ขาออก** ผ่าน [ipify](https://www.ipify.org/) แล้วพิมพ์ที่อยู่สำหรับเข้าเกม หาก VPS ใช้ NAT, Floating IP, หรือ IP ที่ซื้อไว้ต่างจาก IP ขาออก ให้ระบุ IP หรือ DNS จากแผงผู้ให้บริการเอง
+ตัวติดตั้งตรวจ public IPv4 ผ่าน ipify หากใช้ NAT, Floating IP หรือ DNS ให้ระบุที่อยู่สำหรับผู้เล่นเอง:
 
 ```sh
 RIMWORLD_PUBLIC_HOST=203.0.113.10 sh deploy.sh
 ```
 
-แทน `203.0.113.10` ด้วยที่อยู่จริง หากต้องการเปลี่ยนที่อยู่ที่บันทึกไว้สำหรับการรันครั้งถัดไป ให้แก้ `RIMWORLD_PUBLIC_HOST` ใน `.rwt-deploy/compose.env` แล้วรันสคริปต์อีกครั้ง
+แทน IP ตัวอย่างด้วยที่อยู่จริง และเปิด **TCP 25555** ใน firewall/security group ของผู้ให้บริการ ผู้เล่นคนแรกที่สร้างโลกสำเร็จจะส่งโลกและ modlist ให้เซิร์ฟเวอร์ ผู้เล่นคนต่อไปต้องใช้ข้อกำหนดเกม/DLC/ม็อดของโลกนั้น
 
-## ให้ผู้เล่นเข้าเกม
+## เข้าสู่ Dashboard
 
-1. เปิด **TCP 25555** ใน firewall หรือ security group ของผู้ให้บริการ VPS
-2. ให้ผู้เล่นเปิด RimWorld พร้อมม็อด RimWorld Together รุ่นที่เข้ากับเซิร์ฟเวอร์ แล้วกรอก public IP/DNS และพอร์ต `25555`
-3. ผู้เล่นคนแรกที่สร้างโลกสำเร็จกำหนด map seed ที่ผู้เล่นคนต่อไปจะใช้ร่วมกัน
-
-Public IP ที่ตรวจพบใช้บอกที่อยู่สำหรับเข้าเกม ความพร้อมจากอินเทอร์เน็ตยังขึ้นอยู่กับการกำหนด IP, NAT และ firewall ของผู้ให้บริการ
-
-## เปิดแดชบอร์ด
-
-รันบน **เครื่องของคุณ** โดยแทน `ubuntu@203.0.113.10` ด้วยบัญชีและที่อยู่ SSH จริง
+รันบนเครื่องของคุณ โดยแทนบัญชีและ IP ตัวอย่างด้วยข้อมูล SSH จริง:
 
 ```sh
 ssh -N -L 10005:127.0.0.1:10005 ubuntu@203.0.113.10
 ```
 
-| บริการ | วิธีเข้า |
+เปิด [localhost:10005](http://127.0.0.1:10005)
+
+- บัญชีแอดมินเริ่มต้นคือ **`rimworldtogether`** ดูรหัสผ่านของการติดตั้งนั้นจาก `RIMWORLD_ADMIN_PASSWORD` ใน `.rwt-deploy/postgres.env` บน VPS
+- เมื่อผู้เล่นล็อกอินเข้าเกมสำเร็จ ระบบสร้างบัญชีเว็บชื่อเดียวกัน พร้อมรหัสเริ่มต้น `password` และสิทธิ์ผู้ใช้ทั่วไป หากมีบัญชีอยู่แล้วจะคงรหัสและสิทธิ์เดิม
+- ผู้ดูแลเปลี่ยนรหัสบัญชีเว็บได้จาก **Player accounts** รหัสเข้าเกมตั้งแยกใน **Config server → Game access password**
+- เลือก **Remember me for 30 days** เพื่อคงการเข้าสู่ระบบบนอุปกรณ์นั้น หากไม่เลือก session ฝั่งเซิร์ฟเวอร์มีอายุสูงสุด 8 ชั่วโมง Cookie เป็นแบบ session ของเบราว์เซอร์
+- การ Sign out หรือเปลี่ยนรหัสผ่านจะยกเลิก session ที่เกี่ยวข้อง ระบบเก็บเฉพาะ hash ของรหัสผ่านและ session token; การบันทึกรหัสเพื่อกรอกอัตโนมัติให้ใช้ password manager ของเบราว์เซอร์
+
+![หน้าเข้าสู่ระบบพร้อมตัวเลือก Remember me for 30 days](docs/screenshots/sign-in.png)
+
+ต้องการเปิด Dashboard ผ่าน public IP หรือ HTTPS อ่าน [คู่มือ Operations](docs/operations.md) ค่า bind และ proxy ตั้งได้ผ่านไฟล์ deployment ของเครื่องนั้น
+
+## เซฟและการตั้งค่าเกม
+
+**Player accounts → In-game players → Save history** เก็บเซฟที่ตรวจจับได้ล่าสุด **6 รุ่นต่อผู้เล่น** ดาวน์โหลดเป็น `.rws` หรือ archive ของเซิร์ฟเวอร์ และเลือกกู้คืนเฉพาะผู้เล่นได้ การกู้คืน/ลบข้อมูลผู้เล่นจะรีสตาร์ตเกมช่วงสั้น ๆ และต้องยืนยันก่อนทำงาน
+
+Config server ใช้ **Save changes** เพื่อพักค่าที่แก้ แล้วใช้ **Restart game server** เพื่อนำค่ามาใช้ หมวดการตั้งค่ารักษาค่าร่างไว้ระหว่างสลับแท็บ
+
+ค่าเริ่มต้นของโลกใหม่และหลัง Factory Reset:
+
+| การกระทำ | ค่าเริ่มต้น |
 | --- | --- |
-| Dashboard | [localhost:10005](http://127.0.0.1:10005) บัญชี `rimworldtogether` ใช้ `RIMWORLD_ADMIN_PASSWORD` จาก `.rwt-deploy/postgres.env` บน VPS |
+| สร้าง Sites / ฐานผลิตทรัพยากร | ปิด |
+| ส่ง raid ไปยังผู้เล่นอื่น | ปิด |
+| ส่ง event ไปยังผู้เล่นอื่นด้วย silver | ปิด |
+| สร้างถนน | เปิด |
 
+ค่าปิดเหล่านี้มีผลถึง **Admin ในเกม** ด้วย การอัปโหลด event catalog สำหรับสร้างโลกยังทำงาน และไม่ปิดเหตุการณ์จาก storyteller ของ RimWorld ผู้ดูแลเปลี่ยนนโยบายได้ใน Config server; ค่าที่เลือกจะคงอยู่ในการรีสตาร์ตปกติ
 
-หากต้องการเปิด dashboard ผ่าน public IP:10005 ให้เปิดเองตาม [คู่มือการติดตั้ง](docs/operations.md#ติดตั้งหรืออัปเดต) HTTP ที่เปิดโดยตรงไม่เข้ารหัส แนะนำ SSH tunnel หรือ HTTPS proxy สำหรับการดูแลระบบ
+### Factory Reset
 
-## ภาพหน้าเว็บ
+ปุ่มนี้เริ่มโลกใหม่หลังยืนยันด้วย **`RESET WORLD`** โดยหยุดเกม สำรอง `Assets`, `Configs`, `Logs` และ `Backups` แบบส่วนตัว แล้วล้างโลก seed เซฟ ผู้เล่นในเกม modlist และประวัติข้อมูลเกม ก่อนเริ่มให้ผู้สร้างโลกคนแรกตั้งโลกใหม่
 
-### Worker
-
-สถานะบริการและ RAM ของ Docker host พร้อมกราฟผู้เล่น/RAM/uptime และ Server log
-
-![หน้า Worker มีตารางสุขภาพและกราฟด้านซ้าย และ Server log ด้านขวา](docs/screenshots/worker.png)
-
-### Config server
-
-แก้ไขการตั้งค่าตามหมวดในหน้าเดียว กด **Save changes** เพื่อพักค่าไว้ จากนั้นกด **Restart game server** และยืนยันเมื่อต้องการนำค่ามาใช้
-
-![หน้า Config server แสดงกลุ่มการตั้งค่า ปุ่มบันทึก และปุ่มรีสตาร์ตสีแดง](docs/screenshots/config-server.png)
+บัญชีเว็บและการตั้งค่า Docker/network ยังอยู่ ไฟล์เกมก่อนรีเซ็ตอยู่ใต้ game data mount ใน `.factory-resets/<operation-id>/` หากสำรองไม่สำเร็จ ระบบจะหยุดการรีเซ็ต
 
 ## ดูแลและอัปเดต
 
+รันจากโฟลเดอร์ repository บน VPS:
+
 ```sh
-# ดูสถานะ
+# ตรวจสถานะและการเชื่อมต่อภายในระบบ
 sh scripts/release-status.sh
 sh scripts/smoke-test.sh
 
-# ติดตาม log เกม
+# ดู log เกม
 docker compose --env-file .rwt-deploy/compose.env logs -f rimworld
 
-# สำรองข้อมูล
+# สำรองฐานข้อมูล หรือทั้งเกมพร้อมฐานข้อมูล
 sh scripts/backup.sh --scope db
 sh scripts/backup.sh --scope full --maintenance
 
-# ตรวจแผนอัปเดตแดชบอร์ด: ใช้ SHA เต็มจาก GitHub Release
+# อัปเดตเว็บและ API จากซอร์ส โดยไม่เปลี่ยน game container
+git pull --ff-only
+python3 scripts/ops.py bootstrap --scope app
+
+# ดูแผนอัปเดตจาก published release โดยใช้ SHA เต็ม 40 ตัว
 sh scripts/deploy-release.sh --version <SHA40> --scope web --dry-run
 ```
 
-การอัปเดตเฉพาะเว็บใช้ `--scope web` และไม่รีสตาร์ตเกม/ฐานข้อมูล/API เมื่อย้ายจากรุ่นเดิม ให้ใช้ `--scope app` ครั้งแรกเพื่ออัปเดตเว็บกับ API ให้ใช้สัญญาการสื่อสารรุ่นเดียวกัน ข้อมูลเกมและข้อมูล PostgreSQL คงอยู่ Full backup และการเปลี่ยน image เกมต้องจัดช่วง maintenance
+ใช้ `--scope web` สำหรับเว็บ, `--scope app` สำหรับเว็บกับ API และ `--scope all --maintenance` เมื่อจำเป็นต้องอัปเดตทั้งระบบ การเปลี่ยน game image และ full backup ต้องมีช่วง maintenance ระบบตรวจสุขภาพหลัง deploy และเก็บข้อมูล release/backup สำหรับกู้คืน
 
-หากผู้เล่นเข้าไม่ได้ ให้ตรวจ `docker compose ... ps` ว่า RimWorld ขึ้น Healthy แล้วเทียบ IP/พอร์ตกับหน้าผู้ให้บริการ หากแดชบอร์ดเข้าไม่ได้ ให้ตรวจว่า SSH tunnel ยังเปิดอยู่
+ไฟล์เฉพาะเครื่องอยู่ใน **`.rwt-deploy/`** ซึ่งไม่ส่งขึ้น Git ได้แก่ environment/credentials, game data, backups และ release state อย่าลบ game mount หรือ PostgreSQL volume เพื่อแก้ปัญหาการเข้าสู่ระบบ
 
-อ่าน [คู่มือดูแลระบบและกู้คืน](docs/operations.md), [การตั้งค่า GitHub Actions และ production](docs/github-actions.md), [รายละเอียดสแตกและตัวแปร](RTenv.txt) และ [รายงานการตรวจและทดสอบ](docs/implementation-report.md)
+## พัฒนาและตรวจสอบ
 
-## Server data และ Modlist
+```sh
+cd frontend_1
+npm ci
+npm run lint
+npm test
+npm run build
+```
 
-Overview แสดง Modlist ที่เซิร์ฟเวอร์บันทึกจากผู้สร้างโลกหรือ Admin Panel หากยังไม่มีข้อมูลจะแสดงสถานะรอสร้างโลก
+ฝั่ง Python ใช้ `pytest` และ `ruff` ตาม [Quality gate](.github/workflows/ci.yml) การทดสอบที่ใช้ Docker สร้าง project/volume แยกจาก production ส่วน native packet policy tests ทำงานระหว่าง build game image
 
-หน้า Server data อยู่ใต้ Config server สำหรับ super-user ดู world_config, server_log, player_data, player_online_sample และ worker_sample แบบอ่านอย่างเดียว แบ่งหน้าและอัปเดตทุกนาที ข้อมูลบัญชีและ session ไม่อยู่ในรายการนี้
+GitHub Actions ตรวจคุณภาพเมื่อ push `main` และเผยแพร่ images/manifest เมื่อผ่าน การ deploy จาก GitHub เป็น workflow แบบ manual ดู [คู่มือ GitHub Actions](docs/github-actions.md)
 
-ค่าเริ่มต้นและ Factory reset ใช้ค่าจาก binary รุ่นที่ตรึงไว้ รวมถึงเปิด Site และถนน เพื่อรองรับการสร้างโลกตามกระบวนการเดิมของเกม
+## เอกสารและโครงการต้นทาง
 
-## Factory reset
+- [Operations: ติดตั้ง สำรอง กู้คืน และ deploy](docs/operations.md)
+- [Homepage และเซฟรายผู้เล่น](docs/homepage-player-saves.md)
+- [บัญชีอัตโนมัติและนโยบายการเล่น](docs/ui-accounts-interactions.md)
+- [เวอร์ชัน Together และ animation](docs/version-and-motion.md)
+- [รายละเอียดสแตกและตัวแปร](RTenv.txt)
+- [RimWorld Together — โครงการทางการ](https://github.com/RimWorld-Together/Rimworld-Together)
+- [ที่มาและแพตช์ native server](apps/api/native/README.md) · [Upstream license](apps/api/native/LICENSE)
 
-Factory reset เริ่มโลกใหม่ทั้งหมด หลังยืนยันด้วยการพิมพ์ `RESET WORLD` จะหยุดเกม ย้ายไฟล์เกมเดิมไปสำรองแบบส่วนตัว แล้วล้างโลก seed เซฟ ผู้เล่นในเกม Modlist การตั้งค่า และประวัติเกมใน Dashboard ก่อนเริ่มใหม่ ผู้เล่นคนแรกกำหนดโลกและม็อดใหม่อีกครั้ง บัญชีล็อกอิน Dashboard ยังใช้จัดการระบบได้
-
-ไฟล์เกมเดิมอยู่ใน `.rwt-deploy/game/.factory-resets/<operation-id>/` บน VPS หรือ game data mount ที่ตั้งไว้ เก็บไว้นอกชุดข้อมูลที่เกมใช้งาน ปุ่มนี้ไม่ย้อนค่าของ Docker, network หรือ credentials ของ Dashboard หากสำรองไฟล์เกมไม่สำเร็จ ระบบจะหยุดการรีเซ็ต
+ภาพหน้าเว็บใน README ใช้ข้อมูลตัวอย่างสำหรับสาธิต เครดิตภาพเกมเป็นของ RimWorld Together contributors ตามที่ระบุในหน้าเข้าสู่ระบบ

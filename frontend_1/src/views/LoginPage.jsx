@@ -11,6 +11,7 @@ export default function LoginPage({ isDark, setIsDark, onEnter }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(false);
 
   async function submit(e) {
     e.preventDefault();
@@ -20,7 +21,7 @@ export default function LoginPage({ isDark, setIsDark, onEnter }) {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify({ username: username.trim(), password, remember }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(data.error || "Sign-in failed."); setPassword(""); return; }
@@ -89,6 +90,11 @@ export default function LoginPage({ isDark, setIsDark, onEnter }) {
                 </button>
               </div>
             </div>
+            <label className={`flex min-h-11 cursor-pointer items-center gap-3 text-sm ${c.label}`}>
+              <input type="checkbox" name="remember" checked={remember} onChange={event => setRemember(event.target.checked)}
+                className="h-4 w-4 shrink-0 accent-[color:var(--accent)]" />
+              Remember me for 30 days
+            </label>
             {error && <p id="login-error" role="alert" className={`rounded-lg px-3 py-2 text-sm ${c.error}`}>{error}</p>}
             <button type="submit" disabled={busy} className="rt-button mt-1">
               {busy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}

@@ -8,6 +8,10 @@ export const POST = handle(async (request) => {
   const [data, error] = await readBody(request, 4096);
   if (error) return error;
   const body = data.value || {};
+  if (body.remember !== undefined && typeof body.remember !== "boolean") {
+    return fail(400, "Remember me must be true or false");
+  }
+  const remember = body.remember === true;
   const username = typeof body.username === "string" ? body.username.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!USERNAME_RE.test(username) || !password || Buffer.byteLength(password, "utf8") > 72) {
@@ -20,6 +24,6 @@ export const POST = handle(async (request) => {
 
   const res = json({ user });
   await endSession(request);
-  res.cookies.set(SESSION_COOKIE, await startSession(user.username), cookieOptions());
+  res.cookies.set(SESSION_COOKIE, await startSession(user.username, remember), cookieOptions(remember));
   return res;
 });

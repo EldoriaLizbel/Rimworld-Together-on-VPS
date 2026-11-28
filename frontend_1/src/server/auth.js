@@ -12,6 +12,7 @@ import { query } from "./db.js";
 
 export const SESSION_COOKIE = "rimworld_session";
 const SESSION_TTL_S = 60 * 60 * 8; // 8 hours
+const REMEMBER_TTL_S = 60 * 60 * 24 * 30;
 const BCRYPT_COST = 12;
 
 export const ROLES = ["superuser", "user"];
@@ -32,11 +33,16 @@ function secret() {
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const sign = (data) => crypto.createHmac("sha256", secret()).update(data).digest("base64url");
 
-export function createSessionToken(username) {
+const sessionDuration = remember => remember === true ? REMEMBER_TTL_S : SESSION_TTL_S;
+
+function sessionDetails(username, remember) {
+  const expiresAt = Math.floor(Date.now() / 1000) + sessionDuration(remember);
   const payload = b64url(JSON.stringify({ u: username, n: crypto.randomBytes(24).toString("hex"),
-    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_S }));
-  return `${payload}.${sign(payload)}`;
+    exp: expiresAt }));
+  return { token: `${payload}.${sign(payload)}`, expiresAt };
 }
+
+export const createSessionToken = (username, remember = false) => sessionDetails(username, remember).token;
 
 export function readSessionToken(token) {
   if (!token || typeof token !== "string") return null;
@@ -54,23 +60,23 @@ export function readSessionToken(token) {
   }
 }
 
-export const cookieOptions = () => ({
+export const cookieOptions = (remember = false) => ({
   httpOnly: true,
   sameSite: "lax",
   secure: process.env.COOKIE_SECURE === "true",
   path: "/",
-  maxAge: SESSION_TTL_S,
+  ...(remember === true ? { maxAge: REMEMBER_TTL_S } : {}),
 });
 
 const PUBLIC_COLS = "username, nickname, role, created_at, last_login";
 const tokenHash = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
-export async function startSession(username) {
-  const token = createSessionToken(username);
+export async function startSession(username, remember = false) {
+  const { token, expiresAt } = sessionDetails(username, remember);
   await query("DELETE FROM dashboard_sessions WHERE expires_at <= now()");
   await query(
-    "INSERT INTO dashboard_sessions (token_hash, username, expires_at) VALUES ($1, $2, now() + interval '8 hours')",
-    [tokenHash(token), username]);
+    "INSERT INTO dashboard_sessions (token_hash, username, expires_at) VALUES ($1, $2, to_timestamp($3))",
+    [tokenHash(token), username, expiresAt]);
   return token;
 }
 

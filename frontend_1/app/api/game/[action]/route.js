@@ -4,7 +4,7 @@ import { fail, handle, json, readBody } from "../../../../src/server/http";
 export const dynamic = "force-dynamic";
 
 const routes = {
-  GET: new Set(["homepage", "overview", "config", "players", "player-saves", "player-save-file", "logs", "worker-health", "online-history", "data-tables", "data-rows"]),
+  GET: new Set(["homepage", "homepage-history", "overview", "config", "players", "player-saves", "player-save-file", "logs", "worker-health", "online-history", "data-tables", "data-rows"]),
   PATCH: new Set(["config", "password"]),
   DELETE: new Set(["config"]),
   POST: new Set(["restart", "factory-reset", "player-reset", "player-restore", "player-delete"]),
@@ -15,7 +15,7 @@ const forward = handle(async (request, { params }) => {
   if (!routes[request.method]?.has(action)) return fail(404, "Unknown game operation");
   const user = await getSessionUser(request);
   if (!user) return fail(401, "Not signed in");
-  if (action !== "homepage" && user.role !== "superuser") return fail(403, "Administrator only");
+  if (!["homepage", "homepage-history"].includes(action) && user.role !== "superuser") return fail(403, "Administrator only");
   const headers = {
     Authorization: `Bearer ${process.env.RIMWORLD_API_TOKEN}`,
     "X-Rimworld-User": encodeURIComponent(user.username),
@@ -46,7 +46,7 @@ const forward = handle(async (request, { params }) => {
       if (value) target.searchParams.set(key, value);
     }
   }
-  if (action === "online-history" && request.nextUrl.searchParams.has("period")) {
+  if (["online-history", "homepage-history"].includes(action) && request.nextUrl.searchParams.has("period")) {
     target.searchParams.set("period", request.nextUrl.searchParams.get("period"));
   }
   if ((["restart", "factory-reset"].includes(action) || (action === "config" && request.method === "DELETE")) && request.nextUrl.searchParams.has("staged_id")) {

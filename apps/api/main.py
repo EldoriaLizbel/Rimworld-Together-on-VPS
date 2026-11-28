@@ -260,6 +260,19 @@ async def online_history(request: Request, period: Literal["24h", "3d", "7d"] = 
     return {"start": start, "end": end, "samples": samples, "resources": resources}
 
 
+@app.get("/homepage-history", dependencies=[Depends(user)])
+async def homepage_history(request: Request, period: Literal["24h", "3d", "7d"] = "24h"):
+    end = now()
+    start = end - timedelta(days={"24h": 1, "3d": 3, "7d": 7}[period])
+    async with request.app.state.pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT sampled_at, player_count FROM player_online_sample
+            WHERE sampled_at >= %s AND sampled_at <= %s ORDER BY sampled_at
+            """, (start, end))
+        samples = await result.fetchall()
+    return {"start": start, "end": end, "samples": samples}
+
+
 def staged_view(staged):
     return {
         "id": staged.get("id"), "password_pending": "digest" in staged,

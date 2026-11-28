@@ -35,12 +35,12 @@ const path=require('node:path');
  for(const width of [375,768,1024,1440]){
   await page.setViewportSize({width,height:1000});
   await page.getByLabel('View settings').selectOption('World');
-  const before=await page.getByRole('heading',{name:'Server mods'}).boundingBox();
+  const before=await page.getByRole('heading',{name:'Server mods'}).evaluate(node=>node.getBoundingClientRect().top+window.scrollY);
   const playerBefore=await page.locator('.rt-homepage-players').boundingBox();
   await page.getByLabel('View settings').selectOption('Configs/DifficultyConfig.json');
-  const after=await page.getByRole('heading',{name:'Server mods'}).boundingBox();
+  const after=await page.getByRole('heading',{name:'Server mods'}).evaluate(node=>node.getBoundingClientRect().top+window.scrollY);
   const playerAfter=await page.locator('.rt-homepage-players').boundingBox();
-  assert.equal(after.y,before.y);assert.equal(playerAfter.height,playerBefore.height);
+  assert.equal(after,before);assert.equal(playerAfter.height,playerBefore.height);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  }
  await page.screenshot({path:path.resolve('../../outputs/ui2-homepage-fixed.png'),fullPage:true});
