@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
-import { Activity, CheckCircle2, Circle, RotateCw, Save, ScrollText, Settings2, Users } from "lucide-react";
+import { Activity, CheckCircle2, Circle, KeyRound, RotateCw, Save, ScrollText, Settings2, ShieldAlert, Users } from "lucide-react";
 import { configHelp, fieldDependency } from "./gameConfigHelp";
 import ConfirmAction from "./ConfirmAction";
+import { chart, historyChart } from "./history-model.mjs";
 
 const endpoint = "/api/game/";
 const minute = 60000;
@@ -70,6 +71,7 @@ function fileLabel(file, settings) {
 }
 
 function fieldLabel(file, key) {
+  if (key === "IsEnabled" && ["Raid", "Event", "Site"].some(action => file === `Configs/Actions/${action}.json`)) return "Enabled for all players";
   if (file.startsWith("Assets/Events/")) {
     return { Name: "Event name", Cost: "Event cost", IsEnabled: "Enable event" }[key];
   }
@@ -300,6 +302,7 @@ export function GameConfig({ c }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState(null);
   const [saved, setSaved] = useState(null);
+  const [category, setCategory] = useState(configCategories[0][0]);
   const snapshot = data?.snapshot;
   const staged = saved?.source === data ? saved?.staged : data?.staged;
   const savedFields = useMemo(() => Object.fromEntries((staged?.changes || []).map(({file, key, value}) =>
@@ -309,6 +312,23 @@ export function GameConfig({ c }) {
   const editable = Boolean(snapshot && !busy && !operation && !["pending", "waiting"].includes(overview?.operation?.status));
   const stale = changes.length > 0 && (base?.revision !== snapshot?.revision || base?.staged_id !== (staged?.id ?? null));
   const worldSeed = snapshot?.settings[worldFile]?.SeedString;
+  const categoryFiles = names => names.length ? names.map(name => Object.keys(data?.editable || {}).find(file => file.endsWith(`/${name}.json`) && file.startsWith("Configs/"))).filter(Boolean)
+    : Object.keys(data?.editable || {}).filter(file => file.startsWith("Assets/Events/"));
+  const availableCategories = configCategories.filter(([,names]) => categoryFiles(names).length);
+  const activeCategory = availableCategories.some(([label]) => label === category) ? category : availableCategories[0]?.[0];
+  const tabId = label => `config-${label.toLowerCase().replace(/[^a-z]+/g,"-")}`;
+
+  function navigateCategory(event) {
+    if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+    const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(document.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    setCategory(tabs[next].dataset.category);
+  }
+
 
   useEffect(() => {
     const result = overview?.operation;
@@ -388,6 +408,35 @@ export function GameConfig({ c }) {
 
   return (
     <div className="grid gap-4">
+      <div className="rt-config-top">
+      <section className={`rt-panel grid gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
+        <PanelHeading Icon={KeyRound}>Game access password</PanelHeading>
+        <form onSubmit={(event) => { event.preventDefault(); if (editable && password && !changes.length) submit("password"); }}
+          className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="grid min-w-0 gap-1 sm:col-span-2">
+            <label htmlFor="game-access-password" className="text-sm font-medium">New game access password</label>
+            <input id="game-access-password" disabled={!editable || changes.length > 0} type="password" autoComplete="new-password"
+              pattern={passwordPattern} maxLength={64} required value={password} aria-describedby="game-password-help"
+              onChange={(event) => setPassword(event.target.value)} className={`min-w-0 rounded-md px-2 ${c.input}`} />
+          </div>
+          <button type="submit" disabled={!editable || !password || changes.length > 0} className="rt-button">Save password</button>
+          <button type="button" disabled={!editable || changes.length > 0} onClick={() => setConfirmation("clear-password")}
+            className="rt-button rt-danger-button">Clear password</button>
+        </form>
+        <p id="game-password-help" className={`text-xs ${c.label}`}>
+          Use printable ASCII characters without spaces. {staged?.password_pending
+            ? "A saved password change awaits restart." : "Password changes take effect after restart."}
+        </p>
+      </section>
+      <section className={`rt-panel rt-config-danger flex flex-col items-start justify-between gap-4 rounded-xl p-4 ${c.card} ${c.title}`}>
+        <div>
+          <PanelHeading Icon={ShieldAlert}>Factory reset</PanelHeading>
+          <p className={`mt-3 text-sm leading-relaxed ${c.label}`}>Start a new world. Removes active game players, saves, modlist, settings and history after archiving the current game files.</p>
+        </div>
+        <button type="button" disabled={!editable || overview?.status !== "ready" || changes.length > 0 || Boolean(password)}
+          onClick={() => setConfirmation("factory-reset")} className="rt-button rt-danger-button">Factory reset</button>
+      </section>
+      </div>
       <section className={`rt-panel rt-config-bar rounded-xl p-4 ${c.card} ${c.title}`} aria-label="Configuration actions">
         <div className="grid gap-1">
           <p className="text-sm font-semibold">{changes.length ? `${changes.length} unsaved change${changes.length === 1 ? "" : "s"}`
@@ -417,15 +466,20 @@ export function GameConfig({ c }) {
       {snapshot ? (
         <form id="server-settings" onSubmit={(event) => { event.preventDefault(); if (editable && changes.length && !stale) submit("save"); }}
           className="grid gap-4">
-          {configCategories.map(([label, names]) => {
-            const files = names.length ? names.map((name) =>
-              Object.keys(data.editable).find((file) => file.endsWith(`/${name}.json`) && file.startsWith("Configs/"))).filter(Boolean)
-              : Object.keys(data.editable).filter((file) => file.startsWith("Assets/Events/"));
+          <div role="tablist" aria-label="Configuration categories" className="rt-config-tabs" onKeyDown={navigateCategory}>
+            {availableCategories.map(([label]) => <button key={label} type="button" role="tab" id={`${tabId(label)}-tab`}
+              aria-controls={`${tabId(label)}-panel`} aria-selected={label === activeCategory} tabIndex={label === activeCategory ? 0 : -1}
+              data-category={label} onClick={() => setCategory(label)}>{label}</button>)}
+          </div>
+          {availableCategories.map(([label, names]) => {
+            const files = categoryFiles(names);
             if (!files.length) return null;
             const compact = files.filter((file) => Object.keys(data.editable[file]).length <= 8);
             const unpaired = compact.length % 2 === 1 ? compact.at(-1) : null;
             return (
-              <section key={label} className={`rt-panel grid gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
+              <section key={label} id={`${tabId(label)}-panel`} role="tabpanel" aria-labelledby={`${tabId(label)}-tab`}
+                tabIndex={0} hidden={label !== activeCategory}
+                className={`rt-panel ${label === activeCategory ? "grid" : "hidden"} gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
                 <PanelHeading Icon={Settings2}>{label}</PanelHeading>
                 <div className="rt-config-groups">
                   {files.map((file) => {
@@ -462,33 +516,6 @@ export function GameConfig({ c }) {
           })}
         </form>
       ) : <p className={c.label}>Settings will appear after the game server starts.</p>}
-      <section className={`rt-panel grid gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
-        <PanelHeading Icon={Settings2}>Game access password</PanelHeading>
-        <form onSubmit={(event) => { event.preventDefault(); if (editable && password && !changes.length) submit("password"); }}
-          className="flex flex-wrap items-end gap-2">
-          <div className="grid min-w-0 flex-1 basis-48 gap-1">
-            <label htmlFor="game-access-password" className="text-sm font-medium">New game access password</label>
-            <input id="game-access-password" disabled={!editable || changes.length > 0} type="password" autoComplete="new-password"
-              pattern={passwordPattern} maxLength={64} required value={password} aria-describedby="game-password-help"
-              onChange={(event) => setPassword(event.target.value)} className={`min-w-0 rounded-md px-2 ${c.input}`} />
-          </div>
-          <button type="submit" disabled={!editable || !password || changes.length > 0} className="rt-button">Save password</button>
-          <button type="button" disabled={!editable || changes.length > 0} onClick={() => setConfirmation("clear-password")}
-            className="rt-button rt-danger-button">Clear password</button>
-        </form>
-        <p id="game-password-help" className={`text-xs ${c.label}`}>
-          Use printable ASCII characters without spaces. {staged?.password_pending
-            ? "A saved password change awaits restart." : "Password changes take effect after restart."}
-        </p>
-      </section>
-      <section className={`rt-panel flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
-        <div>
-          <h2 className="text-sm font-semibold">Factory reset</h2>
-          <p className={`text-xs ${c.label}`}>Start a new world. Removes active game players, saves, modlist, settings and history after archiving the current game files.</p>
-        </div>
-        <button type="button" disabled={!editable || overview?.status !== "ready" || changes.length > 0 || Boolean(password)}
-          onClick={() => setConfirmation("factory-reset")} className="rt-button rt-danger-button">Factory reset</button>
-      </section>
       {confirmation && <ConfirmAction c={c} {...dialogs[confirmation]}
         onCancel={() => setConfirmation(null)} onConfirm={() => submit(confirmation)} />}
     </div>
@@ -669,49 +696,15 @@ function ContainerHealth({ c }) {
   );
 }
 
-const chart = { left: 62, right: 510, top: 18, bottom: 178 };
 const periods = [["24h", "24 hours"], ["3d", "3 days"], ["7d", "7 days"]];
-const dayTick = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const timeTick = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const chartDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+const hourTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 const chartModes = {
   players: { title: "Players online", axis: "Players", series: [["Players", "var(--accent)"]] },
   ram: { title: "RAM usage and available", axis: "GiB", series: [["Used", "var(--accent)"], ["Available", "var(--success)"]] },
   uptime: { title: "Game server uptime", axis: "Hours", series: [["Uptime", "var(--accent)"]] },
 };
-
-function historyChart(data, mode, player) {
-  if (!data) return null;
-  const start = Date.parse(data.start);
-  const end = Date.parse(data.end);
-  const samples = mode === "players" ? data.samples : data.resources || [];
-  const values = (sample) => {
-    if (mode === "players") return [player ? Number(sample.online_players.includes(player)) : sample.player_count];
-    if (mode === "ram") return [sample.ram_used_bytes, sample.ram_available_bytes].map((v) => v == null ? null : v / 2 ** 30);
-    return [sample.game_uptime_seconds == null ? null : sample.game_uptime_seconds / 3600];
-  };
-  const points = samples.map((sample) => ({ at: Date.parse(sample.sampled_at), boot: sample.game_boot_id, values: values(sample) }));
-  if (!points.some((point) => point.values.some((value) => value != null))) return null;
-  const peak = points.reduce((max, point) => Math.max(max, ...point.values), 0);
-  const step = mode === "players" ? Math.max(1, Math.ceil(peak / 4)) : Math.max(0.25, Math.ceil(peak) / 4);
-  const top = Math.min(4, Math.max(1, Math.ceil(peak / step))) * step;
-  const x = (time) => chart.left + (time - start) / (end - start) * (chart.right - chart.left);
-  const y = (value) => chart.bottom - value / top * (chart.bottom - chart.top);
-  const series = chartModes[mode].series.map(([label, color], index) => {
-    let last = null;
-    let line = "";
-    for (const point of points) {
-      const value = point.values[index];
-      if (value == null) { last = null; continue; }
-      const linked = last && point.at - last.at <= 120000 && (mode !== "uptime" || last.boot === point.boot);
-      line += `${linked ? "L" : "M"}${x(point.at)},${y(value)}${linked ? "" : "h0.1"}`;
-      last = point;
-    }
-    return { label, color, line };
-  });
-  return { x, y, series, steps: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step),
-    ticks: Array.from({ length: 4 }, (_, i) => start + (end - start) * i / 3), latest: points.at(-1) };
-}
 
 function OnlineHistory({ c }) {
   const [mode, setMode] = useState("players");
@@ -720,7 +713,7 @@ function OnlineHistory({ c }) {
   const { data, error } = usePolling(`online-history?period=${period}`, minute);
   const names = useMemo(() => [...new Set(data?.samples.flatMap((sample) => sample.online_players) || [])].sort(), [data]);
   const filter = names.includes(player) ? player : "";
-  const model = useMemo(() => historyChart(data, mode, filter), [data, mode, filter]);
+  const model = useMemo(() => historyChart(data, mode, filter, chartModes[mode].series), [data, mode, filter]);
   const details = chartModes[mode];
   return (
     <section className={`rt-panel rt-worker-panel rounded-xl ${c.card} ${c.title}`}>
@@ -753,8 +746,8 @@ function OnlineHistory({ c }) {
       <Feedback c={c} error={error} />
       {model ? (
         <>
-          <svg className="rt-history-chart" viewBox="0 0 532 220" role="img"
-            aria-label={`${details.title} over time. Time is horizontal and ${details.axis.toLowerCase()} is vertical.`}>
+          <svg className="rt-history-chart" viewBox="0 0 532 188" role="img"
+            aria-label={`${details.title} over time with ${model.hourly.length} hourly divisions. Time is horizontal and ${details.axis.toLowerCase()} is vertical.`}>
             <g fill="currentColor" fontSize="12">
               <text x={8} y={12}>{details.axis}</text>
               {model.steps.map((value) => (
@@ -764,13 +757,10 @@ function OnlineHistory({ c }) {
                 </g>
               ))}
               {model.ticks.map((tick, index) => (
-                <g key={tick}>
-                  <line x1={model.x(tick)} x2={model.x(tick)} y1={chart.top} y2={chart.bottom} stroke="currentColor" opacity=".12" />
-                  <text x={model.x(tick)} y={195} textAnchor={index === 3 ? "end" : "middle"}>
-                    {dayTick.format(tick)}
-                    <tspan x={model.x(tick)} dy={14}>{timeTick.format(tick)}</tspan>
-                  </text>
-                </g>
+                <line key={tick} data-hour-grid="true" x1={model.x(tick)} x2={model.x(tick)}
+                  y1={chart.top} y2={chart.bottom} stroke="currentColor" opacity={index % 6 === 0 ? ".24" : ".12"}>
+                  <title>{date(tick)}</title>
+                </line>
               ))}
             </g>
             {model.series.map(({label, color, line}, index) => (
@@ -778,8 +768,8 @@ function OnlineHistory({ c }) {
                 strokeDasharray={index ? "5 4" : undefined} />
             ))}
           </svg>
+          <p data-chart-date="true" className={`text-center text-sm ${c.label}`}>Date: {chartDate.formatRange(model.start, model.end)}</p>
           <p className={`flex flex-wrap gap-x-4 gap-y-1 text-xs ${c.label}`}>
-            <span>{date(model.latest.at)}</span>
             {model.series.map(({label, color}, index) => (
               <span key={label} className="rt-chart-legend" style={{ "--series": color, "--line-style": index ? "dashed" : "solid" }}>
                 {filter || label} {model.latest.values[index] == null ? "—"
@@ -787,6 +777,15 @@ function OnlineHistory({ c }) {
               </span>
             ))}
           </p>
+          <details className={`text-sm ${c.label}`}>
+            <summary className="inline-flex min-h-11 items-center underline underline-offset-4">View hourly data</summary>
+            <div className="rt-table-scroll mt-2 max-h-56 overflow-auto" tabIndex={0} role="region" aria-label="Hourly history data">
+              <table className="w-full text-left text-xs"><caption className="sr-only">Last observed values in each hourly interval; missing intervals contain no data.</caption>
+                <thead className={c.tableHead}><tr><th scope="col" className="p-2">Hour</th>{model.series.map(series => <th key={series.label} scope="col" className="p-2">{series.label}</th>)}</tr></thead>
+                <tbody>{model.hourly.map(hour => <tr key={hour.start} className={c.tableRow}><th scope="row" className="whitespace-nowrap p-2 font-normal">{hourTime.format(hour.start)}–{hourTime.format(hour.end)}</th>{hour.values.map((value,index) => <td key={index} className="p-2 tabular-nums">{value === null ? "No data" : value.toLocaleString(undefined,{maximumFractionDigits:2})}</td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          </details>
         </>
       ) : <p className={`text-sm ${c.label}`}>{data ? "No samples in this period yet." : "Loading history…"}</p>}
     </section>

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
-from rwt_files import BOOT, IDENTIFIER, LOGINS, REQUEST, SPOOL, WORLD, now, open_game_file, read_json, read_settings, revision
+from rwt_files import BOOT, GAME_USERNAME, IDENTIFIER, LOGINS, REQUEST, SPOOL, WORLD, now, open_game_file, read_json, read_settings, revision
 from save_summary import summary
 from worker import sample_online, sample_resources
 
@@ -137,6 +137,11 @@ async def synchronize(pool):
                     IS DISTINCT FROM (EXCLUDED.revision, EXCLUDED.boot_id)
                     """, (revision(settings), Jsonb(settings), WORLD in settings, boot["id"], reset_id))
             if players:
+                # Only successful native login records can provision dashboard users.
+                # The DB function deduplicates events and cannot overwrite accounts.
+                for username, _, login, *_ in players:
+                    if login and GAME_USERNAME.fullmatch(username):
+                        await cur.execute("SELECT public.provision_game_login(%s::text, %s::timestamptz)", (username, login))
                 await cur.executemany("""
                     INSERT INTO player_data (username, settlement_tiles, last_login, last_save, colony_name, colonist_count)
                     VALUES (%s, %s, %s, %s, %s, %s)
@@ -150,6 +155,10 @@ async def synchronize(pool):
                         GREATEST(player_data.last_login, EXCLUDED.last_login), EXCLUDED.last_save,
                         EXCLUDED.colony_name, EXCLUDED.colonist_count)
                     """, players)
+            latest_boot, latest_pending, latest_status = current_state()
+            if settings and latest_status == "ready" and not latest_pending and latest_boot.get("id") == boot.get("id") and (GAME / "Assets/Users").is_dir():
+                # Reconcile removals as well as additions, including an empty roster.
+                await cur.execute("DELETE FROM player_data WHERE NOT (username = ANY(%s::text[]))", ([row[0] for row in players],))
             if epoch := boot.get("epoch"):
                 await cur.execute("SELECT stream, max(byte_offset) AS position FROM server_log WHERE epoch = %s GROUP BY stream", (epoch,))
                 offsets = {row["stream"]: row["position"] for row in await cur.fetchall()}

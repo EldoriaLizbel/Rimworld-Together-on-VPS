@@ -17,6 +17,8 @@ from rwt_files import (
     revision, write_json, write_settings_batch,
 )
 from world_reset import reset_world
+from player_saves import apply_player, capture_save
+from server_policy import seed_interaction_defaults
 
 GAME = Path("/Data")
 READY = re.compile(r"^\[\d{2}:\d{2}:\d{2}\] \| Listening for users at (.+):(\d+)$")
@@ -87,11 +89,12 @@ class GameLog:
 
 def initialize():
     previous = read_json(BOOT) or {}
+    request = read_json(REQUEST)
     server_config = GAME / "Configs/ServerConfig.json"
-    if not server_config.exists() and not server_config.is_symlink():
+    resetting_world = request and request.get("kind") == "factory-reset"
+    if not resetting_world and not server_config.exists() and not server_config.is_symlink():
         server_config.parent.mkdir(exist_ok=True)
         write_json(server_config, {"EnableServerBrowser": False, "EnableServerTelemetry": False})
-    request = read_json(REQUEST)
     old_result = previous.get("operation")
     result = old_result
     changed = False
@@ -120,18 +123,27 @@ def initialize():
                 result["backup"] = f".factory-resets/{world_reset_id}"
                 STAGED.unlink(missing_ok=True)
                 changed = True
+            elif request["kind"] in ("player-restore", "player-delete"):
+                apply_player(GAME, request["username"], request["id"],
+                             snapshot=request.get("snapshot"), delete=request["kind"] == "player-delete")
+                result["username"] = request["username"]
             elif request["kind"] != "restart":
                 raise ValueError("Unsupported management operation")
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError) as error:
             if request["kind"] == "factory-reset" and request.get("erase_world") == "RESET WORLD":
                 # Preserve the pending request for recovery. Never launch the
                 # binary against a partially archived world.
                 previous["status"] = "failed"
                 write_json(BOOT, previous)
                 raise
+            if request["kind"] in ("player-restore", "player-delete") and isinstance(error, OSError):
+                previous["status"] = "failed"
+                write_json(BOOT, previous)
+                raise
             result["status"] = "rejected"
-            result["message"] = "The active settings did not match the queued operation"
+            result["message"] = str(error) if request["kind"] in ("player-restore", "player-delete") else "The active settings did not match the queued operation"
 
+    seed_interaction_defaults(GAME)
     try:
         settings = read_settings(GAME)
     except (OSError, ValueError):
@@ -173,6 +185,9 @@ def run():
     last_refresh = 0
     requested = False
     active_reset = None
+    next_snapshot = 0
+    observed_saves = {}
+    captured_saves = {}
     while process.poll() is None and not stop.is_set():
         request = read_json(REQUEST)
         tick = time.monotonic()
@@ -185,10 +200,11 @@ def run():
             if active_reset is None and GAME_USERNAME.fullmatch(username):
                 output.reset_player = None
                 try:
+                    capture_save(GAME, username)
                     process.stdin.write(f"resetplayer {username}\n")
                     process.stdin.flush()
                     active_reset = tick + 30
-                except OSError:
+                except (OSError, ValueError):
                     active_reset = tick
             applied = output.reset_player == username and bool(username)
             if applied or active_reset is None or tick >= active_reset:
@@ -211,6 +227,21 @@ def run():
             state.update(status=status, heartbeat_at=now().isoformat(), version=output.version, port=output.port)
             write_json(BOOT, state)
             last_refresh = tick
+        if not request and state["status"] == "ready" and tick >= next_snapshot:
+            # Wait for an unchanged file across two passes before copying a native save.
+            for path in (GAME / "Assets/Saves").glob("*.json"):
+                if not GAME_USERNAME.fullmatch(path.stem):
+                    continue
+                try:
+                    stat = path.stat()
+                    version = (stat.st_mtime_ns, stat.st_size)
+                    if observed_saves.get(path.name) == version and captured_saves.get(path.name) != version:
+                        capture_save(GAME, path.stem)
+                        captured_saves[path.name] = version
+                    observed_saves[path.name] = version
+                except (OSError, ValueError):
+                    pass  # Retry after a game-side write has settled.
+            next_snapshot = tick + 2
         if tick >= next_prune:
             output.prune()
             next_prune = tick + 3600

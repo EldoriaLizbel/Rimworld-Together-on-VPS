@@ -73,14 +73,14 @@ const fieldHelp = {
 };
 
 const actionHelp = {
-  Raid: "Let standard players initiate raids against other players.",
+  Raid: "Allow player-initiated raids against other players. Disabling also blocks game admins; storyteller raids are unaffected.",
   Trade: "Let standard players transfer items through player trading.",
   Caravan: "Let standard players use RimWorld Together's caravan interactions.",
   Aid: "Let standard players send aid to another player.",
-  Event: "Let standard players send events to another player.",
+  Event: "Allow spending Silver to send events to another player. Disabling also blocks game admins; world setup and storyteller incidents are unaffected.",
   Market: "Let standard players list and buy items on the shared marketplace.",
   Guild: "Let standard players use guild actions.",
-  Site: "Let standard players use shared site actions.",
+  Site: "Allow resource-site construction, workers and rewards. Disabling also blocks game admins.",
   Road: "Let standard players perform road-building actions. Existing roads keep their travel multipliers.",
   River: "Let standard players use the server's river actions.",
   Pollution: "Let standard players synchronize world-tile pollution changes.",

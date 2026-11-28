@@ -1,7 +1,7 @@
 /* ══ user_profile validation + DB error mapping (server only) ════════ */
 import { ROLES } from "./auth.js";
 
-const USERNAME_RE = /^[A-Za-z0-9._@-]{1,64}$/;
+export const USERNAME_RE = /^[\p{L}\p{N}._@-]{1,64}$/u;
 
 export class BadRequest extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }

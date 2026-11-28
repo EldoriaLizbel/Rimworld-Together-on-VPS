@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Activity, Database, Loader2, LogOut, Moon, RadioTower, Settings2, Sun, Users } from "lucide-react";
+import { Activity, Database, Home, Loader2, LogOut, Moon, RadioTower, Settings2, Sun, Users } from "lucide-react";
+import Homepage from "./views/Homepage";
 import ServerData from "./views/ServerData";
 import LoginPage from "./views/LoginPage";
 import ConfigurePage from "./views/ConfigurePage";
 import { ServerOverview, WorkerDashboard, GameConfig } from "./views/GamePage";
 import { t } from "./theme";
+import MotionSurface from "./MotionSurface";
 
 const pages = [
-  { id: "overview", label: "Server overview", short: "Overview", Icon: RadioTower },
+  { id: "homepage", label: "Homepage", short: "Home", Icon: Home },
+  { id: "overview", label: "Server overview", short: "Overview", Icon: RadioTower, admin: true },
   { id: "worker", label: "Worker", short: "Worker", Icon: Activity, admin: true },
   { id: "accounts", label: "Player accounts", short: "Accounts", Icon: Users, admin: true },
   { id: "config", label: "Config server", short: "Config", Icon: Settings2, admin: true },
@@ -17,14 +20,14 @@ const pages = [
 ];
 
 function currentView() {
-  return new URLSearchParams(window.location.search).get("view") || "overview";
+  return new URLSearchParams(window.location.search).get("view") || "homepage";
 }
 
 export default function App() {
   const [dark, setDark] = useState(true);
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(true);
-  const [view, setView] = useState("overview");
+  const [view, setView] = useState("homepage");
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState("");
   const heading = useRef(null);
@@ -119,7 +122,7 @@ export default function App() {
           </div>
           <nav aria-label="Main navigation" className="rt-navigation">
             {available.map((page) => (
-              <a key={page.id} href={page.id === "overview" ? "/" : `/?view=${page.id}`}
+              <a key={page.id} href={page.id === "homepage" ? "/" : `/?view=${page.id}`}
                 onClick={(event) => navigate(event, page)}
                 aria-current={active.id === page.id ? "page" : undefined}
                 aria-label={page.label}>
@@ -136,7 +139,7 @@ export default function App() {
             <div className="rt-session">
               <span className="hidden min-w-0 text-right sm:block">
                 <strong className="block break-all text-sm">{user.nickname || user.username}</strong>
-                <span className={`text-xs ${c.label}`}>{admin ? "Super-user" : "Player"}</span>
+                <span className={`text-xs ${c.label}`}>{admin ? "Administrator" : "Player"}</span>
               </span>
               <button type="button" className="rt-icon-button" onClick={() => changeTheme(!dark)}
                 aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}>
@@ -148,11 +151,14 @@ export default function App() {
             </div>
           </header>
           {error && <p role="alert" className={`mb-4 rounded-md px-3 py-2 text-sm ${c.error}`}>{error}</p>}
+          <MotionSurface key={active.id}>
+          {active.id === "homepage" && <Homepage c={c} />}
           {active.id === "overview" && <ServerOverview c={c} isAdmin={admin} />}
           {active.id === "worker" && <WorkerDashboard c={c} />}
           {active.id === "config" && <GameConfig c={c} />}
           {active.id === "data" && <ServerData c={c} />}
           {active.id === "accounts" && <ConfigurePage c={c} me={user} onSelfChanged={refreshMe} />}
+          </MotionSurface>
         </main>
       </div>
     </div>

@@ -1,3 +1,9 @@
 *
 !*.py
 !requirements.txt
+!native/
+!native/**
+!native-tests/
+!native-tests/**
+**/bin
+**/obj

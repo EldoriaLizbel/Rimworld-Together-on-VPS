@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Source/Server/RTServer.csproj" />
+    <Reference Include="RTShared"><HintPath>../Source/Assemblies/RTShared.dll</HintPath></Reference>
+    <Reference Include="RTNetwork"><HintPath>../Source/Assemblies/RTNetwork.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

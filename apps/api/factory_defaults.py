@@ -5,11 +5,13 @@ import time
 from pathlib import Path
 
 from rwt_files import EDITABLE, FACTORY_DEFAULTS, PASSWORD_FILE, read_json, write_json
+from server_policy import seed_interaction_defaults
 
 
 def generate():
     with tempfile.TemporaryDirectory() as directory:
         game = Path(directory)
+        seed_interaction_defaults(game)
         log = game / "startup.log"
         with log.open("wb") as output:
             process = subprocess.Popen(["/App/Server/RTServer"], cwd=game, stdin=subprocess.PIPE,

@@ -20,6 +20,7 @@ import ops  # noqa: E402
 PASSWORD = "test-only-generated-for-an-isolated-db"
 SECRET = "d" * 64
 WRONG = "sdfghjkl-incorrect-fixture"
+CURRENT_SCHEMA = len(ops.db.migrations())
 
 
 def free_ports(count):
@@ -97,7 +98,8 @@ def auth(base):
          cookie=token)
     _, player = http(base, "/api/auth/login", 200, method="POST", payload={"username": "regular", "password": PASSWORD})
     player = player.split(";")[0]
-    http(base, "/api/game/overview", 200, cookie=player)
+    http(base, "/api/game/homepage", 200, cookie=player)
+    http(base, "/api/game/overview", 403, cookie=player)
     http(base, "/api/game/data-tables", 403, cookie=player)
     http(base, "/api/game/restart", 403, method="POST", payload={"confirm": "restart"}, cookie=player)
     http(base, "/api/auth/logout", 200, method="POST", cookie=token)
@@ -123,12 +125,12 @@ def variant(stack, service, label, dockerfile_suffix=""):
     new_tag = f"{stack.project}-{service}-{label}"
     content = f'FROM {source}\nLABEL rwt.test="{label}"\n{dockerfile_suffix}'
     stack.command("build", "-q", "-t", new_tag, "-", body=content.encode())
-    return ops.pin(stack, service, stack.image_id(new_tag))
+    return ops.pin(stack, service, new_tag)
 
 
 def candidate(service, ref, letter):
     version = letter * 40
-    return {"commit": version, "images": {service: ref}, "schema": [8, 8]}
+    return {"commit": version, "images": {service: ref}, "schema": [CURRENT_SCHEMA, CURRENT_SCHEMA]}
 
 
 def migration_transaction(stack, root):
@@ -189,9 +191,11 @@ def reset_acceptance(stack, base):
     assert stack.sql("SELECT count(*) FROM user_profile;") == account_count
     assert stack.sql("SELECT world_reset_id::text FROM world_config;").replace("-", "") == reset_id
     assert stack.sql(f"SELECT count(*) FROM player_online_sample WHERE boot_id <> '{overview['boot_id']}';") == "0"
-    for name in ("Site", "Road"):
-        assert json.loads((stack.game / f"Configs/Actions/{name}.json").read_text())["IsEnabled"] is True
+    for name in ("Site", "Raid", "Event"):
+        assert json.loads((stack.game / f"Configs/Actions/{name}.json").read_text())["IsEnabled"] is False
+    assert json.loads((stack.game / "Configs/Actions/Road.json").read_text())["IsEnabled"] is True
     # Another normal restart must not purge the new generation again.
+    (stack.game / "Assets/Users/new-generation-marker.json").write_text('{"Username":"new-generation-marker"}')
     stack.sql("INSERT INTO player_data (username) VALUES ('new-generation-marker');")
     http(base, "/api/game/restart", 202, method="POST", payload={"confirm": "restart"}, cookie=cookie)
     deadline = time.monotonic() + 120
@@ -213,22 +217,22 @@ def test_live(root, project, recovered, ports):
     assert not stack.containers("postgres")
     options.dry_run = False
     ops.apply_release(stack, options, local=True)
-    assert json.loads((stack.game / "Configs/Actions/Site.json").read_text())["IsEnabled"] is True
+    assert json.loads((stack.game / "Configs/Actions/Site.json").read_text())["IsEnabled"] is False
     assert json.loads((stack.game / "Configs/Actions/Road.json").read_text())["IsEnabled"] is True
-    assert stack.schema("status") == [f"applied {i:03}" for i in range(1, 9)]
-    assert stack.sql("SELECT count(*) FROM schema_migrations;") == "8"
+    assert stack.schema("status") == [f"applied {i:03}" for i in range(1, CURRENT_SCHEMA + 1)]
+    assert stack.sql("SELECT count(*) FROM schema_migrations;") == str(CURRENT_SCHEMA)
     migration_transaction(stack, root)
     # Legacy schema from 9f114b0: no migration ledger or session tables. The
     # disposable fixture proves baseline inspection preserves an existing account.
     stack.sql("""INSERT INTO user_profile (username, nickname, role) VALUES ('preserved','fixture','user');
-                 DROP TABLE dashboard_sessions, dashboard_login_budget; ALTER TABLE world_config DROP COLUMN world_reset_id; DROP TABLE schema_migrations;""")
+                 DROP TABLE dashboard_sessions, dashboard_login_budget, game_dashboard_login; DROP FUNCTION public.provision_game_login(text,timestamptz); ALTER TABLE world_config DROP COLUMN world_reset_id; DROP TABLE schema_migrations;""")
     statuses = stack.schema("status")
-    assert statuses[0] == "baseline 001" and statuses[-1] == "pending 008"
-    assert stack.schema("apply")[-1] == "verified 008 baseline=false"
+    assert statuses[0] == "baseline 001" and statuses[-1] == f"pending {CURRENT_SCHEMA:03}"
+    assert stack.schema("apply")[-1] == f"verified {CURRENT_SCHEMA:03} baseline=false"
     assert stack.sql("SELECT nickname FROM user_profile WHERE username='preserved';") == "fixture"
     assert stack.schema("apply") == []
     try:
-        stack.sql("UPDATE schema_migrations SET checksum='broken' WHERE version=8;")
+        stack.sql(f"UPDATE schema_migrations SET checksum='broken' WHERE version={CURRENT_SCHEMA};")
         try:
             stack.schema("apply")
             raise AssertionError("Checksum drift was accepted")
@@ -236,7 +240,7 @@ def test_live(root, project, recovered, ports):
             pass
     finally:
         checksum = ops.db.migrations()[-1][1]
-        stack.sql(f"UPDATE schema_migrations SET checksum='{checksum}' WHERE version=8;")
+        stack.sql(f"UPDATE schema_migrations SET checksum='{checksum}' WHERE version={CURRENT_SCHEMA};")
     base = f"http://127.0.0.1:{ports[1]}"
     auth(base)
     ops.external("127.0.0.1", ports[0])
@@ -286,7 +290,7 @@ def test_live(root, project, recovered, ports):
     full = last_event["backup"]
     assert stack.containers("rimworld")["Image"] == stack.image_id(game_next)
     _, metadata = ops.backups.verify(ops.backup_root(stack), full)
-    assert metadata["schema"] == 8
+    assert metadata["schema"] == CURRENT_SCHEMA
     request = argparse.Namespace(backup=full, confirm=full, new_project=recovered, scope="full",
                                  game_port=ports[3], web_port=ports[4], start=True)
     ops.restore(stack, request)

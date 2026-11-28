@@ -4,10 +4,10 @@ import { fail, handle, json, readBody } from "../../../../src/server/http";
 export const dynamic = "force-dynamic";
 
 const routes = {
-  GET: new Set(["overview", "config", "players", "logs", "worker-health", "online-history", "data-tables", "data-rows"]),
+  GET: new Set(["homepage", "overview", "config", "players", "player-saves", "player-save-file", "logs", "worker-health", "online-history", "data-tables", "data-rows"]),
   PATCH: new Set(["config", "password"]),
   DELETE: new Set(["config"]),
-  POST: new Set(["restart", "factory-reset", "player-reset"]),
+  POST: new Set(["restart", "factory-reset", "player-reset", "player-restore", "player-delete"]),
 };
 
 const forward = handle(async (request, { params }) => {
@@ -15,7 +15,7 @@ const forward = handle(async (request, { params }) => {
   if (!routes[request.method]?.has(action)) return fail(404, "Unknown game operation");
   const user = await getSessionUser(request);
   if (!user) return fail(401, "Not signed in");
-  if (action !== "overview" && user.role !== "superuser") return fail(403, "Super-user only");
+  if (action !== "homepage" && user.role !== "superuser") return fail(403, "Administrator only");
   const headers = {
     Authorization: `Bearer ${process.env.RIMWORLD_API_TOKEN}`,
     "X-Rimworld-User": encodeURIComponent(user.username),
@@ -28,6 +28,11 @@ const forward = handle(async (request, { params }) => {
     headers["Content-Type"] = "application/json";
   }
   const target = new URL(`/${action}`, process.env.RIMWORLD_API_URL);
+  if (action === "player-saves" || action === "player-save-file") {
+    for (const key of ["username", "snapshot", "format"]) {
+      if (request.nextUrl.searchParams.has(key)) target.searchParams.set(key, request.nextUrl.searchParams.get(key));
+    }
+  }
   if (action === "data-rows") {
     const table = request.nextUrl.searchParams.get("table") || "";
     const allowed = new Set(["world_config", "server_log", "player_data", "player_online_sample", "worker_sample"]);
@@ -49,8 +54,15 @@ const forward = handle(async (request, { params }) => {
   }
   try {
     const response = await fetch(target, {
-      method: request.method, headers, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+      method: request.method, headers, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(action === "player-save-file" ? 30000 : 8000),
     });
+    if (response.ok && action === "player-save-file") {
+      return new Response(response.body, { headers: {
+        "Content-Type": response.headers.get("Content-Type") || "application/octet-stream",
+        "Content-Disposition": response.headers.get("Content-Disposition") || "attachment",
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      } });
+    }
     const data = await response.json();
     if (!response.ok) {
       return fail(response.status, typeof data.detail === "string" ? data.detail : "The app server rejected the request");

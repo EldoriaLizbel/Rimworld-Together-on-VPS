@@ -17,6 +17,83 @@ export default function ConfigurePage({ c, me, onSelfChanged }) {
   );
 }
 
+function GamePlayers({ c }) {
+  const [refresh, setRefresh] = useState(0);
+  const { data, error } = usePolling("players", 3000, refresh);
+  const { data: overview } = usePolling("overview", 2000, refresh);
+  const [target, setTarget] = useState(null);
+  const [pending, setPending] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [notice, setNotice] = useState("");
+  const [expanded, setExpanded] = useState(null);
+  const [deleted, setDeleted] = useState([]);
+  useEffect(() => {
+    const result = overview?.operation;
+    if (!pending || result?.id !== pending.id || !["applied", "rejected"].includes(result.status)) return;
+    if (result.status === "applied") {
+      setNotice(`${pending.kind === "player-delete" ? "Deleted player" : pending.kind === "player-restore" ? "Restored save for" : "Reset gameplay data for"} ${pending.username}.`);
+      if (pending.kind === "player-delete") { setDeleted(list => [...list, pending.username]); setExpanded(null); }
+    } else setFailure(result.message || "The operation could not be confirmed.");
+    setPending(null);
+    setRefresh(count => count + 1);
+  }, [pending, overview]);
+  useEffect(() => {
+    if (data) setDeleted(list => list.filter(username => data.players.some(player => player.username === username)));
+  }, [data]);
+
+  async function submitOperation() {
+    const operationTarget = target;
+    setTarget(null); setBusy(true); setFailure(""); setNotice("");
+    try {
+      const { operation } = await gameRequest(operationTarget.kind, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: operationTarget.username, confirm: operationTarget.kind,
+          ...(operationTarget.snapshot ? { snapshot: operationTarget.snapshot } : {}) }),
+      });
+      setPending({ id: operation.id, ...operationTarget });
+      setNotice(`Waiting for the server to finish the operation for ${operationTarget.username}…`);
+      setRefresh(count => count + 1);
+    } catch (problem) { setFailure(problem.message); }
+    finally { setBusy(false); }
+  }
+  const disabled = busy || Boolean(pending) || overview?.status !== "ready" || ["pending", "waiting"].includes(overview?.operation?.status);
+  const players = (data?.players || []).filter(player => !deleted.includes(player.username));
+  return <section className={`rt-panel grid min-w-0 gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
+    <div><h2 className="flex items-center gap-2.5 text-lg font-semibold"><Gamepad2 size={18} aria-hidden="true" /> In-game players</h2>
+      <p className={`mt-1 text-sm ${c.label}`}>Keep the latest 6 captured saves per player. Restore or delete one player without resetting the shared world.</p></div>
+    {(failure || error) && <p role="alert" className={`rounded-lg p-2 text-sm ${c.error}`}>{failure || error}</p>}
+    {notice && <p role="status" className={`text-sm ${c.label}`}>{notice}</p>}
+    {players.length ? <ul className="grid gap-3">{players.map(player => <li key={player.username} className="rounded-lg border border-[color:var(--border)] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h3 className="break-all text-sm font-semibold">{player.username}</h3>
+        {player.colony_name && <p className={`text-sm ${c.label}`}>{player.colony_name}</p>}<p className={`mt-1 text-xs ${c.label}`}>{player.settlement_tiles.length} settlements · Last save {toDisplay(player.last_save)}</p></div>
+        <div className="flex flex-wrap gap-2"><button type="button" className="rt-button" aria-expanded={expanded === player.username} onClick={() => setExpanded(value => value === player.username ? null : player.username)}>Save history</button>
+          <button type="button" className="rt-button rt-danger-button" disabled={disabled || !player.can_reset} onClick={() => setTarget({kind:"player-reset",username:player.username})}>Reset data</button>
+          <button type="button" className="rt-icon-button text-[color:var(--danger)]" disabled={disabled || !player.can_reset} aria-label={`Delete in-game player ${player.username}`} onClick={() => setTarget({kind:"player-delete",username:player.username})}><Trash2 size={16} aria-hidden="true" /></button></div></div>
+      {expanded === player.username && <SaveHistory key={`${player.username}-${refresh}`} c={c} username={player.username} disabled={disabled} onRestore={save => setTarget({kind:"player-restore",username:player.username,snapshot:save.id,created_at:save.created_at})} />}
+    </li>)}</ul> : <p role="status" className={`text-sm ${c.label}`}>{data ? "No players have registered in-game yet." : "Loading game players…"}</p>}
+    {target && <ConfirmAction c={c} title={target.kind === "player-restore" ? `Restore a save for ${target.username}?` : target.kind === "player-delete" ? `Delete player ${target.username}?` : `Reset gameplay data for ${target.username}?`}
+      message={target.kind === "player-restore" ? `Restore the save captured ${new Date(target.created_at).toLocaleString()}, including this player’s settlements, sites and maps. The server restarts briefly and all connected players must reconnect. The current data is backed up first.` : target.kind === "player-delete" ? "Delete this game login, active save, settlements, sites and maps. A recovery backup is kept on the server. The server restarts briefly and connected players must reconnect." : "Disconnect this player and reset their active save, settlements and sites. Their game login remains available and their latest save is backed up first."}
+      label={target.kind === "player-restore" ? "Restore this save" : target.kind === "player-delete" ? "Delete player" : "Reset player data"}
+      confirmText={target.kind === "player-delete" ? target.username : undefined} onCancel={() => setTarget(null)} onConfirm={submitOperation} />}
+  </section>;
+}
+
+function SaveHistory({ c, username, disabled, onRestore }) {
+  const { data, error } = usePolling(`player-saves?username=${encodeURIComponent(username)}`, 5000);
+  return <div className="mt-4 border-t border-[color:var(--border)] pt-3">
+    <p className={`break-all text-xs ${c.label}`}>Native location: {data?.native_path || `Assets/Saves/${username}.json`}</p>
+    <p className={`mt-1 text-xs ${c.label}`}>Download .rws to your RimWorld Saves folder for local loading. Native .zip contains the server save and related player files. History starts when this feature is enabled.</p>
+    <p className={`mt-2 text-sm ${c.label}`}>After restoring, reconnect and select the restored server save if offered a choice. Loading an older local copy can replace restored progress.</p>
+    {error && <p role="alert" className={`mt-2 text-sm ${c.error}`}>{error}</p>}
+    {data?.saves.length ? <ol className="mt-2 divide-y divide-[color:var(--border)]">{data.saves.map((save,index) => {
+      const query = `username=${encodeURIComponent(username)}&snapshot=${save.id}`;
+      return <li key={save.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><p className="font-medium">{new Date(save.created_at).toLocaleString()}{index === 0 ? " · Latest captured" : ""}</p><p className={`text-xs tabular-nums ${c.label}`}>{(save.bytes / 1024 / 1024).toFixed(2)} MB · {save.files.length} files</p></div>
+        <div className="flex flex-wrap items-center gap-3"><a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`/api/game/player-save-file?${query}&format=rws`} download>Download .rws</a><a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`/api/game/player-save-file?${query}&format=native`} download>Native .zip</a><button type="button" className="rt-button" disabled={disabled} onClick={() => onRestore(save)}>Restore</button></div></li>;
+    })}</ol> : <p role="status" className={`mt-3 text-sm ${c.label}`}>{data ? "No captured saves yet. The next stable save uploaded by this player will appear here automatically." : "Loading save history…"}</p>}
+  </div>;
+}
+
 /* ── helpers ─────────────────────────────────────────────────────── */
 
 /** "2026-11-12 21:23:31.193634" → "2026-11-12 21:23:31" */
@@ -24,6 +101,7 @@ const toDisplay = (v) => (v ? v.slice(0, 19) : "—");
 
 async function api(path, init) {
   const res = await fetch(path, {
+    cache: "no-store",
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
   });
@@ -48,30 +126,50 @@ function UserTab({ c, me, onSelfChanged }) {
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(null);   // null | { mode: "create" } | { mode: "edit", user }
   const [deleting, setDeleting] = useState(null); // username being deleted
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [notice, setNotice] = useState("");
+  const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true); setError("");
-    try { setUsers((await api("/api/users")).users); }
-    catch (e) { setError(e.message); }
-    finally { setLoading(false); }
+    try { const result = await api("/api/users"); if (version === loadVersion.current) setUsers(result.users); }
+    catch (e) { if (version === loadVersion.current) setError(e.message); }
+    finally { if (version === loadVersion.current) setLoading(false); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    async function refreshAccounts() {
+      if (document.visibilityState === "visible" && !editing && !deleting) await load();
+      if (!cancelled) timer = setTimeout(refreshAccounts, 5000);
+    }
+    timer = setTimeout(refreshAccounts, 5000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [load, editing, deleting]);
 
-  async function remove(u) {
-    if (!window.confirm(`Delete user "${u.username}"? This can't be undone.`)) return;
+  async function remove() {
+    const u = confirmDelete;
+    setConfirmDelete(null);
+    ++loadVersion.current;
+    setLoading(false);
     setDeleting(u.username); setError("");
     try {
       await api(`/api/users/${encodeURIComponent(u.username)}`, { method: "DELETE" });
       setUsers((list) => list.filter((x) => x.username !== u.username));
+      setNotice(`Deleted dashboard account ${u.username}.`);
     } catch (e) { setError(e.message); }
     finally { setDeleting(null); }
   }
 
   function saved(user, prevUsername) {
+    ++loadVersion.current;
+    setLoading(false);
     setEditing(null);
     if (prevUsername === me.username) onSelfChanged();
-    load();
+    setUsers(list => [...(list || []).filter(item => item.username !== prevUsername), user].sort((a,b) => a.username.localeCompare(b.username)));
   }
 
   return (
@@ -97,6 +195,7 @@ function UserTab({ c, me, onSelfChanged }) {
       </div>
 
       {error && <p role="alert" className={`rounded-lg px-3 py-2 text-xs ${c.error}`}>{error}</p>}
+      {notice && <p role="status" className={`text-sm ${c.label}`}>{notice}</p>}
 
       <div tabIndex={0} role="region" aria-label="Dashboard users table" className="rt-table-scroll overflow-x-auto rounded-lg">
         <table className="w-full min-w-[425px] text-left text-xs">
@@ -128,7 +227,7 @@ function UserTab({ c, me, onSelfChanged }) {
                       className={`rt-icon-button ${c.iconBtn}`}>
                       <Pencil size={15} aria-hidden="true" />
                     </button>
-                    <button onClick={() => remove(u)} disabled={u.username === me.username || deleting === u.username}
+                    <button onClick={() => setConfirmDelete(u)} disabled={u.username === me.username || Boolean(deleting)}
                       title={u.username === me.username ? "You can't delete yourself" : `Delete ${u.username}`}
                       aria-label={`Delete ${u.username}`}
                       className={`rt-icon-button disabled:opacity-40 ${c.iconBtnDanger}`}>
@@ -153,6 +252,9 @@ function UserTab({ c, me, onSelfChanged }) {
       {editing && (
         <UserModal c={c} editing={editing} me={me} onClose={() => setEditing(null)} onSaved={saved} />
       )}
+      {confirmDelete && <ConfirmAction c={c} title={`Delete dashboard account ${confirmDelete.username}?`}
+        message="This removes dashboard access and invalidates this account’s sessions. Its in-game player is managed separately below."
+        label="Delete account" onCancel={() => setConfirmDelete(null)} onConfirm={remove} />}
     </div>
   );
 }
@@ -256,85 +358,3 @@ function UserModal({ c, editing, me, onClose, onSaved }) {
   );
 }
 
-function GamePlayers({ c }) {
-  const [refresh, setRefresh] = useState(0);
-  const { data, error } = usePolling("players", 5000, refresh);
-  const { data: overview } = usePolling("overview", 3000, refresh);
-  const [target, setTarget] = useState(null);
-  const [pending, setPending] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState("");
-  const [notice, setNotice] = useState("");
-  useEffect(() => {
-    const result = overview?.operation;
-    if (!pending || result?.id !== pending.id || result.status === "pending") return;
-    if (result.status === "applied") setNotice(`Gameplay data reset for ${pending.username}.`);
-    else setFailure(result.message || "The reset could not be confirmed.");
-    setPending(null);
-    setRefresh((count) => count + 1);
-  }, [pending, overview]);
-
-  async function reset() {
-    const username = target;
-    setTarget(null);
-    setBusy(true);
-    setFailure("");
-    setNotice("");
-    try {
-      const { operation } = await gameRequest("player-reset", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, confirm: "player-reset" }),
-      });
-      setPending({ id: operation.id, username });
-      setNotice(`Waiting for the game to confirm the reset for ${username}.`);
-      setRefresh((count) => count + 1);
-    } catch (problem) {
-      setFailure(problem.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className={`rt-panel grid min-w-0 gap-3 rounded-xl p-4 ${c.card} ${c.title}`}>
-      <div>
-        <h2 className="flex items-center gap-2.5 text-lg font-semibold">
-          <Gamepad2 size={18} className="text-[color:var(--accent)]" aria-hidden="true" /> In-game players
-        </h2>
-        <p className={`text-xs ${c.label}`}>Reset a player’s save, settlements and sites. Their game login remains available.</p>
-      </div>
-      {(failure || error) && <p role="alert" className={`rounded-lg p-2 text-sm ${c.error}`}>{failure || error}</p>}
-      {notice && !failure && <p role="status" className={`text-sm ${c.label}`}>{notice}</p>}
-      {data?.players.length ? (
-        <div tabIndex={0} role="region" aria-label="In-game player table" className="overflow-x-auto">
-          <table className="w-full min-w-[340px] text-left text-xs">
-            <thead className={c.tableHead}><tr>
-              <th className="p-2" scope="col">Player / colony</th>
-              <th className="p-2" scope="col">Settlements / last save</th>
-              <th className="p-2 text-right" scope="col">Action</th>
-            </tr></thead>
-            <tbody>{data.players.map((player) => (
-              <tr key={player.username} className={c.tableRow}>
-                <th className="break-all p-2" scope="row">{player.username}
-                  {player.colony_name && <span className={`block font-normal ${c.label}`}>{player.colony_name}</span>}
-                </th>
-                <td className="p-2">
-                  {player.settlement_tiles.length}
-                  <span className={`block ${c.label}`}>{player.last_save ? new Date(player.last_save).toLocaleString() : "No active save"}</span>
-                </td>
-                <td className="p-2 text-right">
-                  <button type="button" onClick={() => setTarget(player.username)}
-                    disabled={!player.can_reset || busy || Boolean(pending) || overview?.status !== "ready" || overview?.operation?.status === "pending"}
-                    aria-label={`Reset gameplay data for ${player.username}`}
-                    className="rt-button rt-danger-button">Reset data</button>
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      ) : <p className={`text-sm ${c.label}`}>{data ? "No players have registered in-game yet." : "Loading game players…"}</p>}
-      {target && <ConfirmAction c={c} title={`Reset gameplay data for ${target}?`} label="Confirm player reset"
-        message="The game disconnects this player, backs up their gameplay data, and removes their active save, settlements and sites."
-        onCancel={() => setTarget(null)} onConfirm={reset} />}
-    </section>
-  );
-}

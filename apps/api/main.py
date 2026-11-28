@@ -13,11 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 from psycopg import OperationalError
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from player_saves import list_saves, player_file, read_snapshot, snapshot_path
+from save_summary import unpack_save
 
 from rwt_files import (
     GAME_USERNAME, REQUEST, STAGED, available_fields, now, password_digest, prepare_updates,
-    read_json, read_settings, revision, setting_target, validate_change, write_json,
+    open_game_file, read_json, read_settings, revision, setting_target, validate_change, write_json,
 )
 from sync import GAME, current_state, follow
 from worker import host_resources, interpret_log, service_checks
@@ -98,7 +100,7 @@ async def health(request: Request):
     return {"status": "ok", "contract": 2}
 
 
-@app.get("/overview", dependencies=[Depends(user)])
+@app.get("/overview", dependencies=[Depends(administrator)])
 async def overview(request: Request):
     boot, pending, game_status = current_state()
     async with request.app.state.pool.connection() as conn:
@@ -129,6 +131,63 @@ async def overview(request: Request):
             for item in ((config or {}).get("mods") or {}).get("ModConfigs", []) if isinstance(item, dict)
         ],
     }
+
+
+@app.get("/homepage", dependencies=[Depends(user)])
+async def homepage(request: Request):
+    # A separate response contract keeps admin config, logs and account details private.
+    result = await overview(request)
+    result.pop("operation", None)
+    result["server"].pop("bind_ip", None)
+    result["server"].pop("port", None)
+    async with request.app.state.pool.connection() as conn:
+        snapshot = await (await conn.execute("SELECT settings FROM world_config")).fetchone()
+        roster = await (await conn.execute("SELECT username, colony_name, last_save FROM player_data ORDER BY lower(username), username")).fetchall()
+        activity = await (await conn.execute("SELECT online_players FROM player_online_sample WHERE boot_id = %s ORDER BY sampled_at DESC LIMIT 1", (result["boot_id"],))).fetchone()
+    settings = (snapshot or {}).get("settings") or {}
+    public = {}
+    for file, fields in available_fields(settings).items():
+        if file in ("Configs/ServerConfig.json", "Configs/ChatConfig.json", "Configs/DifficultyConfig.json",
+                    "Configs/StorytellerConfig.json", "Configs/ScenarioConfig.json", "Configs/ModConfig.json") or file.startswith("Configs/Actions/"):
+            public[file] = {key: settings[file][key] for key in fields if "." not in key and key in settings[file]}
+    world = settings.get("Assets/WorldValuesFile.json") or {}
+    public["World"] = {key: world[key] for key in ("SeedString", "PlanetCoverage", "Rainfall", "Temperature", "Population", "LandmarkDensity", "Pollution") if key in world}
+    for file, key in (("Configs/StorytellerConfig.json", "DefName"), ("Configs/ScenarioConfig.json", "Name")):
+        if key in settings.get(file, {}):
+            public.setdefault(file, {})[key] = settings[file][key]
+    online = set((activity or {}).get("online_players") or []) if result["status"] == "ready" else set()
+    result.update(settings=public, roster=[{**row, "online": row["username"] in online} for row in roster])
+    return result
+
+
+@app.get("/player-saves", dependencies=[Depends(administrator)])
+async def player_saves(username: str):
+    try:
+        player_file(GAME, username)
+        saves = await asyncio.to_thread(list_saves, GAME, username)
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(404, str(error)) from error
+    return {"username": username, "retention": 6, "native_path": f"Assets/Saves/{username}.json", "saves": saves}
+
+
+@app.get("/player-save-file", dependencies=[Depends(administrator)])
+async def download_player_save(username: str, snapshot: str, format: Literal["native", "rws"] = "rws"):
+    try:
+        player_file(GAME, username)
+        files = await asyncio.to_thread(read_snapshot, GAME, username, snapshot)
+        if format == "rws":
+            payload = await asyncio.to_thread(unpack_save, files[f"Assets/Saves/{username}.json"])
+            return Response(payload, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="rimworld-{snapshot}.rws"', "Cache-Control": "no-store"})
+        source = open_game_file(snapshot_path(GAME, username, snapshot))
+        def chunks():
+            try:
+                while part := source.read(65536):
+                    yield part
+            finally:
+                source.close()
+        return StreamingResponse(chunks(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="rimworld-{snapshot}.zip"', "Cache-Control": "no-store"})
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(422, "This saved revision is unavailable or cannot be exported") from error
 
 
 @app.get("/config", dependencies=[Depends(administrator)])
@@ -325,6 +384,42 @@ class FactoryConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirm: Literal["factory-reset"]
     erase_world: Literal["RESET WORLD"]
+
+
+class PlayerRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=1, max_length=64)
+    snapshot: str = Field(pattern=r"^[0-9a-f]{32}$")
+    confirm: Literal["player-restore"]
+
+
+class PlayerDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=1, max_length=64)
+    confirm: Literal["player-delete"]
+
+
+@app.post("/player-restore", status_code=202, dependencies=[Depends(administrator)])
+async def restore_player(target: PlayerRestore, request: Request):
+    async with request.app.state.operation_lock:
+        boot = require_idle(ready=True)
+        try:
+            player_file(GAME, target.username)
+            await asyncio.to_thread(read_snapshot, GAME, target.username, target.snapshot)
+        except (ValueError, FileNotFoundError) as error:
+            raise HTTPException(422, "Player or saved revision is unavailable") from error
+        return await enqueue(boot, "player-restore", username=target.username, snapshot=target.snapshot)
+
+
+@app.post("/player-delete", status_code=202, dependencies=[Depends(administrator)])
+async def delete_player(target: PlayerDelete, request: Request):
+    async with request.app.state.operation_lock:
+        boot = require_idle(ready=True)
+        try:
+            player_file(GAME, target.username)
+        except (ValueError, FileNotFoundError) as error:
+            raise HTTPException(404, "Game player not found") from error
+        return await enqueue(boot, "player-delete", username=target.username)
 
 
 @app.post("/factory-reset", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(administrator)])

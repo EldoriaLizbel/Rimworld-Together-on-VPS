@@ -191,6 +191,19 @@
   gap: 1rem;
   align-items: stretch;
 }
+.rt-homepage-panels > section {
+  height: 23rem;
+  overflow: hidden;
+}
+.rt-homepage-players { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.rt-homepage-settings { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); }
+.rt-config-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.rt-config-danger { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
+.rt-config-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.rt-config-tabs button { min-height: 44px; border: 1px solid var(--border); border-radius: .5rem; padding: .5rem .875rem; font-size: .875rem; }
+.rt-config-tabs button[aria-selected="true"] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
+.rt-config-tabs button:enabled:hover { background: var(--hover); }
+@media (min-width: 1024px) { .rt-config-top { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); } }
 .rt-page-header.rt-worker-header {
   min-height: 0;
   margin-bottom: .75rem;

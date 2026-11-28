@@ -27,7 +27,7 @@ import safe_backup as backups
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "EldoriaLizbel/Rimworld-Together-on-VPS"
 REGISTRY = f"ghcr.io/{REPOSITORY.lower()}"
-GAME_VERSION = "26.8.31.1"
+GAME_VERSION = "26.10.15.1"
 SERVICES = ("api", "web", "rimworld")
 SCOPES = ("all", "app", *SERVICES)
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -271,11 +271,18 @@ class Stack:
             abort(f"Expected only one {service} container")
         if not result:
             return None
-        return json.loads(self.command("inspect", result[0], capture=True).stdout)[0]
+        row = json.loads(self.command("inspect", result[0], capture=True).stdout)[0]
+        row["Image"] = self.image_id(row["Image"], optional=True) or row["Image"]
+        return row
 
     def image_id(self, ref, optional=False):
-        result = self.command("image", "inspect", "--format", "{{.Id}}", ref,
-                              capture=True, quiet=True, allowed=optional)
+        # Containerd can expose an OCI index as the default image ID while the
+        # container reports the platform config ID. Compare the same platform.
+        result = self.command("image", "inspect", "--platform", "linux/amd64", "--format", "{{.Id}}", ref,
+                              capture=True, quiet=True, allowed=True)
+        if result.returncode:
+            result = self.command("image", "inspect", "--format", "{{.Id}}", ref,
+                                  capture=True, quiet=True, allowed=optional)
         return result.stdout.decode().strip() if result.returncode == 0 else None
 
     def pg_ready(self):
@@ -452,6 +459,19 @@ def retention(stack, root, latest):
                     path.rmdir()
 
 
+def backup_game_version(stack, game):
+    if not game:
+        return GAME_VERSION
+    # During an upgrade the checkout targets the new version, but this backup
+    # contains the old game's data. Record its actual boot version for recovery.
+    result = stack.command("run", "--rm", "--network", "none", "--volumes-from", game["Id"] + ":ro",
+                           "--entrypoint", "cat", game["Config"]["Image"], "/bridge/boot.json", capture=True)
+    version = json.loads(result.stdout).get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version):
+        abort("Cannot determine the running game version for backup; wait for a ready game")
+    return version
+
+
 def capture_backup(stack, scope, keep_game_stopped=False):
     root = backup_root(stack)
     retention(stack, root, None)
@@ -461,6 +481,7 @@ def capture_backup(stack, scope, keep_game_stopped=False):
     applied = [int(line.split()[1]) for line in schema if line.startswith("applied ")]
     identity = timestamp().strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
     game = stack.containers("rimworld") if scope == "full" else None
+    game_version = backup_game_version(stack, game or stack.containers("rimworld"))
     api = stack.containers("api") if game else None
     if scope == "full" and not game:
         abort("Cannot take a full backup before the game has been installed")
@@ -468,7 +489,7 @@ def capture_backup(stack, scope, keep_game_stopped=False):
     needed = db_bytes
     if game:
         game_bytes = stack.command("run", "--rm", "--network", "none", "--volumes-from", game["Id"] + ":ro",
-                                   "--entrypoint", "du", game["Image"], "-sk", "/Data", "/bridge",
+                                   "--entrypoint", "du", game["Config"]["Image"], "-sk", "/Data", "/bridge",
                                    capture=True).stdout.decode().splitlines()
         needed += sum(int(line.split()[0]) * 1024 for line in game_bytes)
     if shutil.disk_usage(root).free < needed + (128 << 20):
@@ -488,11 +509,11 @@ def capture_backup(stack, scope, keep_game_stopped=False):
                 if stopped_game["State"]["Running"] or stopped_game["State"]["ExitCode"] == 137:
                     abort("Game did not stop cleanly; a consistent backup cannot be asserted")
                 stack.command("run", "--rm", "--network", "none", "--volumes-from", game["Id"] + ":ro",
-                              "--entrypoint", "sh", game["Image"], "-c", "test ! -e /bridge/request.json")
+                              "--entrypoint", "sh", game["Config"]["Image"], "-c", "test ! -e /bridge/request.json")
                 for archive, directory in (("game.tar", "/Data"), ("bridge.tar", "/bridge")):
                     with (stage / archive).open("wb") as target:
                         stack.command("run", "--rm", "--network", "none", "--volumes-from", game["Id"] + ":ro",
-                                      "--entrypoint", "tar", game["Image"], "-C", directory, "--exclude=./staged-config.json",
+                                      "--entrypoint", "tar", game["Config"]["Image"], "-C", directory, "--exclude=./staged-config.json",
                                       "-cf", "-", ".", file=target, timeout=3600)
                     backups.unpack(stage / archive)
             with (stage / "database.dump").open("wb") as target:
@@ -510,7 +531,7 @@ def capture_backup(stack, scope, keep_game_stopped=False):
             for name in backups.ENV_FILES:
                 shutil.copyfile(stack.folder / name, stage / name)
             store(stage / "release.json", stack.state())
-            backups.seal(stage, identity, scope, game_version=GAME_VERSION, schema=max(applied, default=0),
+            backups.seal(stage, identity, scope, game_version=game_version, schema=max(applied, default=0),
                          postgres_major=int(stack.sql("SHOW server_version_num;")) // 10000,
                          release={key: data["version"] for key, data in stack.state()["active"].items()})
             stage.rename(root / identity)
@@ -529,12 +550,13 @@ def scopes(stack, requested):
     return selected
 
 
-def pin(stack, service, image):
+def pin(stack, service, source_ref):
+    image = stack.image_id(source_ref)
     if not IMAGE_ID.fullmatch(image):
         abort("Invalid local image ID")
     ref = f"rwt-local/{stack.project}-{service}:{image[7:]}"
     if not stack.image_id(ref, optional=True):
-        stack.command("image", "tag", image, ref, quiet=True)
+        stack.command("image", "tag", source_ref, ref, quiet=True)
     return ref
 
 
@@ -611,7 +633,7 @@ def apply_release(stack, request, local=False, target=None):
             say(f"Building {', '.join(chosen)}")
             stack.compose("build", *chosen, timeout=3600)
             for key in chosen:
-                desired[key] = pin(stack, key, stack.image_id(f"{stack.project}-{key}"))
+                desired[key] = pin(stack, key, f"{stack.project}-{key}")
         hashes = service_hashes(stack, desired)
         changed = [key for key in chosen if needs_change(stack, key, desired[key], hashes[key], state)]
         if not changed and not pending and database:
@@ -846,7 +868,7 @@ def restore(stack, request):
                      "--label", "com.docker.compose.volume=game_bridge", volume, quiet=True)
         with (source / "bridge.tar").open("rb") as archive:
             test.command("run", "--rm", "-i", "--network", "none", "-v", f"{volume}:/recovered",
-                         "--entrypoint", "sh", test.containers("postgres")["Image"], "-ec",
+                         "--entrypoint", "sh", test.containers("postgres")["Config"]["Image"], "-ec",
                          'tar -xf - -C /recovered; chown 10001:10001 /recovered; chmod 0770 /recovered',
                          stdin=archive, timeout=1800)
     if request.start:

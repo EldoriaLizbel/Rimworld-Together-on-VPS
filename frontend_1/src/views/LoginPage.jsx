@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Eye, EyeOff, Loader2, Moon, Sun } from "lucide-react";
 import { t as c, BRAND } from "../theme";
+import MotionSurface from "../MotionSurface";
 
 export default function LoginPage({ isDark, setIsDark, onEnter }) {
   const [username, setUsername] = useState("");
@@ -48,8 +49,8 @@ export default function LoginPage({ isDark, setIsDark, onEnter }) {
         </div>
       </header>
 
-      <main id="main-content" tabIndex={-1} className="mx-auto grid w-full max-w-7xl flex-1 items-center gap-6 p-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-10 md:p-8">
-        <figure className="order-2 md:order-1">
+      <MotionSurface as="main" id="main-content" tabIndex={-1} className="mx-auto grid w-full max-w-7xl flex-1 items-center gap-6 p-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-10 md:p-8">
+        <figure data-motion="box" className="order-2 md:order-1">
           <div className="rt-login-art">
             <img src="/rimworld-together.png" width={1920} height={1080} loading="lazy" decoding="async"
               className="h-auto w-full" alt="RimWorld Together artwork above a planet" />
@@ -62,7 +63,7 @@ export default function LoginPage({ isDark, setIsDark, onEnter }) {
           </figcaption>
         </figure>
 
-        <section className={`order-1 w-full rounded-xl p-5 sm:p-8 md:order-2 ${c.card}`} aria-labelledby="sign-in-title">
+        <section data-motion="box" className={`order-1 w-full rounded-xl p-5 sm:p-8 md:order-2 ${c.card}`} aria-labelledby="sign-in-title">
           <h1 id="sign-in-title" className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
             Server sign-in
           </h1>
@@ -95,7 +96,7 @@ export default function LoginPage({ isDark, setIsDark, onEnter }) {
             </button>
           </form>
         </section>
-      </main>
+      </MotionSurface>
     </div>
   );
 }

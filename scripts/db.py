@@ -14,6 +14,7 @@ TABLES = {
     6: {"worker_sample": "sampled_at ram_used_bytes ram_available_bytes game_boot_id game_uptime_seconds"},
     7: {"dashboard_sessions": "token_hash username expires_at", "dashboard_login_budget": "bucket attempts expires_at"},
     8: {"world_config": "world_reset_id"},
+    9: {"game_dashboard_login": "username last_game_login"},
 }
 INDEXES = {4: ("server_log_timeline_idx",), 5: ("player_online_sample_boot_time_idx",),
            7: ("dashboard_sessions_expiry_idx",)}
@@ -66,6 +67,11 @@ def postcondition(number):
                        "has_sequence_privilege('rimworld_api',to_regclass('public.server_log_id_seq'),'USAGE') ELSE false END)"])
     if number in (5, 6, 7):
         checks.append(grants("rimworld_web" if number == 7 else "rimworld_api", TABLES[number]))
+    if number == 9:
+        checks.extend(["to_regprocedure('public.provision_game_login(text,timestamp with time zone)') IS NOT NULL",
+                       "(CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rimworld_api') THEN "
+                       "has_function_privilege('rimworld_api',to_regprocedure('public.provision_game_login(text,timestamp with time zone)'),'EXECUTE') "
+                       "AND has_table_privilege('rimworld_api',to_regclass('public.game_dashboard_login'),'SELECT') ELSE false END)"])
     # A future migration requires an explicit observable postcondition.
     if not checks:
         raise ValueError(f"No postcondition for migration {number:03}")

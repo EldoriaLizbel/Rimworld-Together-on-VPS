@@ -42,6 +42,8 @@ test("each login token rotates and rejects tampering or trailing fields", () => 
 test("account changes cannot set managed timestamps or truncate bcrypt passwords", () => {
   const valid = { username: "demo", password: "example", role: "user" };
   assert.equal(parseUserBody(valid, "create").username, "demo");
+  assert.equal(parseUserBody({ ...valid, username: "แมว" }, "create").username, "แมว");
+  assert.throws(() => parseUserBody({ ...valid, username: "../bad/name" }, "create"));
   assert.throws(() => parseUserBody({ ...valid, created_at: "" }, "update"));
   assert.throws(() => parseUserBody({ ...valid, password: "🙂".repeat(20) }, "create"));
   assert.throws(() => parseUserBody({ ...valid, role: "owner" }, "create"));
